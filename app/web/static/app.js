@@ -59,6 +59,7 @@ function renderReportsTable() {
               <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=html&include_history=${includeHist}" target="_blank">Preview HTML</a>
               <a class="btn btn-sm btn-primary" href="/api/v1/reports/${s.id}?format=pdf&include_history=${includeHist}" target="_blank">Download PDF</a>
               <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=json&include_history=${includeHist}" target="_blank">JSON</a>
+              <button class="btn btn-sm btn-danger" onclick="deleteScan(${s.id}, '${escapeHtml(s.name)}')">Delete</button>
             </td>
           </tr>`
         )
@@ -304,6 +305,7 @@ async function loadScans() {
             <td>
               ${s.status === "completed" ? `<button class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
               <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
+              ${s.status !== "running" ? `<button class="btn btn-sm btn-danger" onclick="deleteScan(${s.id}, '${escapeHtml(s.name)}')">Delete</button>` : ""}
             </td>
           </tr>`;
         })
@@ -344,7 +346,10 @@ async function loadAssets() {
           </td>
           <td class="tabular">${a.active_finding_count} (${a.kev_count} KEV)</td>
           <td class="tabular"><strong>${a.latest_risk_score.toFixed(1)}</strong> / 100</td>
-          <td><button class="btn btn-sm" onclick="inspectAsset(${a.id})">Inspect</button></td>
+          <td>
+            <button class="btn btn-sm" onclick="inspectAsset(${a.id})">Inspect</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteAsset(${a.id}, '${escapeHtml(a.ip_address)}')">Delete</button>
+          </td>
         </tr>`;
       })
       .join("");
@@ -379,7 +384,10 @@ async function loadFindings() {
           <td>${escapeHtml(f.service_name || "-")}</td>
           <td>${(f.sources || []).map((s) => `<span class="badge badge-SRC">${escapeHtml(s)}</span>`).join("")}</td>
           <td><span class="badge badge-${escapeHtml(f.lifecycle_status)}">${escapeHtml(f.lifecycle_status)}</span></td>
-          <td><button class="btn btn-sm" onclick="inspectFinding(${f.id})">Details</button></td>
+          <td>
+            <button class="btn btn-sm" onclick="inspectFinding(${f.id})">Details</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteFinding(${f.id}, '${escapeHtml(f.cve_id)}')">Delete</button>
+          </td>
         </tr>`
       )
       .join("");
@@ -474,6 +482,39 @@ async function inspectScanDelta(scanId) {
       <p><strong>New CVEs:</strong> ${delta.new_findings.map((f) => `${f.cve_id} (${f.ip_address}:${f.port})`).join(", ") || "None"}</p>
       <p><strong>Remediated CVEs:</strong> ${delta.remediated_findings.map((f) => `${f.cve_id} (${f.ip_address}:${f.port})`).join(", ") || "None"}</p>`
     );
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteScan(scanId, scanName) {
+  if (!confirm(`Delete Scan #${scanId} (${scanName}) and its report data?`)) return;
+  try {
+    await apiJson(`/api/v1/scans/${scanId}`, { method: "DELETE" });
+    showToast(`Deleted Scan #${scanId}.`);
+    await Promise.all([loadScans(), loadOverview(), loadAssets(), loadFindings()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteAsset(assetId, ipAddress) {
+  if (!confirm(`Delete Asset ${ipAddress} and its attack-surface findings?`)) return;
+  try {
+    await apiJson(`/api/v1/assets/${assetId}`, { method: "DELETE" });
+    showToast(`Removed asset ${ipAddress} from inventory.`);
+    await Promise.all([loadAssets(), loadOverview(), loadFindings()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteFinding(findingId, cveId) {
+  if (!confirm(`Delete finding ${cveId}?`)) return;
+  try {
+    await apiJson(`/api/v1/findings/${findingId}`, { method: "DELETE" });
+    showToast(`Deleted finding ${cveId}.`);
+    await Promise.all([loadFindings(), loadOverview(), loadAssets()]);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -584,6 +625,28 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("modal-close-btn").addEventListener("click", closeModal);
   document.getElementById("report-include-history")?.addEventListener("change", renderReportsTable);
+
+  document.getElementById("clear-scans-btn")?.addEventListener("click", async () => {
+    if (!confirm("Clear ALL scan history, reports, assets, and findings? Cached threat feeds will be kept.")) return;
+    try {
+      const res = await apiJson("/api/v1/scans", { method: "DELETE" });
+      showToast(`Cleared ${res.deleted_scans} scan(s) and all scanned data.`);
+      await Promise.all([loadScans(), loadOverview(), loadAssets(), loadFindings()]);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById("clear-assets-btn")?.addEventListener("click", async () => {
+    if (!confirm("Clear ALL discovered assets and findings from the attack-surface inventory?")) return;
+    try {
+      const res = await apiJson("/api/v1/assets", { method: "DELETE" });
+      showToast(`Cleared ${res.deleted_assets} asset(s) from inventory.`);
+      await Promise.all([loadAssets(), loadOverview(), loadFindings()]);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   loadHealth();
   loadOverview();

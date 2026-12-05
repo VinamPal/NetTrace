@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -257,3 +257,13 @@ def get_dashboard_summary(
         ),
         "latest_delta": latest_delta_row.diff_payload_json if latest_delta_row else None,
     }
+
+
+@router.delete("/findings/{finding_id}", status_code=204)
+def delete_finding(finding_id: int, db: Annotated[Session, Depends(get_db)]) -> None:
+    """Delete a single correlated vulnerability finding."""
+    finding = db.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail=f"Finding {finding_id} not found.")
+    db.delete(finding)
+    db.commit()

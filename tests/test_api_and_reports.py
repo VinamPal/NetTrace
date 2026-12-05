@@ -156,6 +156,34 @@ def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
         assert browser_root.status_code == 200
         assert "Attack-Surface" in browser_root.text
 
+        # 11. Verify Delete endpoints for findings, scans/reports, and assets
+        all_findings = client.get("/api/v1/findings").json()
+        assert len(all_findings) >= 1
+        del_finding = client.delete(f"/api/v1/findings/{all_findings[0]['id']}")
+        assert del_finding.status_code == 204
+
+        # Delete scan1 (baseline) -> scan2, scan3, and surviving assets stay intact
+        del_scan1 = client.delete(f"/api/v1/scans/{scan1['id']}")
+        assert del_scan1.status_code == 204
+        remaining_scans = client.get("/api/v1/scans").json()
+        assert len(remaining_scans) == 2
+        assert scan1["id"] not in {s["id"] for s in remaining_scans}
+        assert len(client.get("/api/v1/assets").json()) == 2
+
+        # Delete an individual asset
+        remaining_assets = client.get("/api/v1/assets").json()
+        del_asset = client.delete(f"/api/v1/assets/{remaining_assets[0]['id']}")
+        assert del_asset.status_code == 204
+        assert len(client.get("/api/v1/assets").json()) == 1
+
+        # Clear remaining scan data while keeping cached CVE threat intel
+        clear_resp = client.delete("/api/v1/scans")
+        assert clear_resp.status_code == 200
+        assert client.get("/api/v1/scans").json() == []
+        assert client.get("/api/v1/assets").json() == []
+        assert client.get("/api/v1/findings").json() == []
+        assert client.get("/api/v1/feeds/status").json()["cached_cves"] >= 5
+
     if db_session._engine is not None:
         db_session._engine.dispose()
     get_settings.cache_clear()

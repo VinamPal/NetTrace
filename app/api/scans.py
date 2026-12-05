@@ -239,11 +239,72 @@ def get_scan_delta(
     )
 
 
+def _cleanup_orphaned_assets_and_scores(db: Session) -> None:
+    """Remove assets with no remaining snapshots and sync remaining risk scores."""
+    remaining_asset_ids = select(HostSnapshot.asset_id).distinct()
+    orphans = db.scalars(
+        select(Asset).where(Asset.id.not_in(remaining_asset_ids))
+    ).all()
+    for orphan in orphans:
+        db.delete(orphan)
+    db.flush()
+
+    surviving = db.scalars(select(Asset)).all()
+    for asset in surviving:
+        latest_snap = db.scalar(
+            select(HostSnapshot)
+            .where(HostSnapshot.asset_id == asset.id)
+            .order_by(HostSnapshot.id.desc())
+        )
+        if latest_snap is not None:
+            asset.latest_risk_score = latest_snap.attack_surface_score
+
+
+@router.delete("")
+def clear_all_scans(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Delete all scan history, snapshots, assets, findings, and deltas."""
+    running = db.scalar(select(ScanJob).where(ScanJob.status == "running"))
+    if running is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot clear scan data while Scan #{running.id} is actively running.",
+        )
+
+    deleted_scans = db.query(ScanJob).count()
+    db.query(Finding).delete()
+    db.query(ScanDelta).delete()
+    db.query(ServiceObservation).delete()
+    db.query(HostSnapshot).delete()
+    db.query(Asset).delete()
+    db.query(ScanJob).update({ScanJob.baseline_scan_id: None})
+    db.query(ScanJob).delete()
+    db.commit()
+    return {"status": "cleared", "deleted_scans": deleted_scans}
+
+
 @router.delete("/{scan_id}", status_code=204)
 def delete_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> None:
-    """Delete a scan job and its snapshots."""
+    """Delete a scan job, its snapshots/deltas, and orphaned assets."""
     job = db.get(ScanJob, scan_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found.")
+    if job.status == "running":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot delete Scan #{scan_id} while it is actively running.",
+        )
+
+    # Preserve findings still observed in later scans before deleting an older scan.
+    reassigned = db.scalars(
+        select(Finding).where(
+            Finding.first_scan_id == scan_id,
+            Finding.latest_scan_id != scan_id,
+        )
+    ).all()
+    for finding in reassigned:
+        finding.first_scan_id = finding.latest_scan_id
+
     db.delete(job)
+    db.flush()
+    _cleanup_orphaned_assets_and_scores(db)
     db.commit()

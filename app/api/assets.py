@@ -156,3 +156,24 @@ def get_asset_detail(
         "services": services,
         "findings": finding_rows,
     }
+
+
+@router.delete("")
+def clear_all_assets(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Delete all discovered assets from the attack-surface inventory."""
+    assets = db.scalars(select(Asset)).all()
+    count = len(assets)
+    for asset in assets:
+        db.delete(asset)
+    db.commit()
+    return {"status": "cleared", "deleted_assets": count}
+
+
+@router.delete("/{asset_id}", status_code=204)
+def delete_asset(asset_id: int, db: Annotated[Session, Depends(get_db)]) -> None:
+    """Delete a single asset along with its snapshots, services, and findings."""
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"Asset {asset_id} not found.")
+    db.delete(asset)
+    db.commit()
