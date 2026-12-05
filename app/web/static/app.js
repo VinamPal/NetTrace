@@ -6,6 +6,8 @@ const state = {
   scans: [],
   assets: [],
   findings: [],
+  pollTimer: null,
+  hadActiveScans: false,
 };
 
 function showToast(msg, isError = false) {
@@ -197,6 +199,40 @@ async function loadScans() {
         completed.map((s) => `<option value="${s.id}">#${s.id} - ${escapeHtml(s.name)}</option>`).join("");
     });
 
+    const activeScans = scans.filter(
+      (s) => s.status === "pending" || s.status === "running"
+    );
+    const banner = document.getElementById("active-scan-banner");
+    if (activeScans.length) {
+      const active = activeScans[0];
+      const pct = active.progress_percent ?? 0;
+      document.getElementById("active-scan-label").textContent =
+        `Scan #${active.id} (${active.name}) — ${active.status_message || active.status}`;
+      document.getElementById("active-scan-pct").textContent = `${pct}%`;
+      document.getElementById("active-scan-bar").style.width = `${pct}%`;
+      banner.style.display = "block";
+      state.hadActiveScans = true;
+      if (state.pollTimer) clearTimeout(state.pollTimer);
+      state.pollTimer = setTimeout(loadScans, 2000);
+    } else {
+      banner.style.display = "none";
+      if (state.hadActiveScans) {
+        state.hadActiveScans = false;
+        const latest = scans[0];
+        if (latest) {
+          showToast(
+            latest.status === "completed"
+              ? `Scan #${latest.id} completed (${latest.summary_json?.deduplicated_findings ?? 0} findings).`
+              : `Scan #${latest.id} failed: ${latest.error_message || "see scan history"}`,
+            latest.status !== "completed"
+          );
+        }
+        loadOverview();
+        if (state.activeView === "assets") loadAssets();
+        if (state.activeView === "findings") loadFindings();
+      }
+    }
+
     const tbody = document.getElementById("scans-table-body");
     if (!scans.length) {
       tbody.innerHTML = `<tr><td colspan="7" class="kpi-sub">No scans executed or uploaded yet.</td></tr>`;
@@ -204,11 +240,20 @@ async function loadScans() {
       tbody.innerHTML = scans
         .map((s) => {
           const sum = s.summary_json || {};
+          const pct = s.progress_percent ?? (s.status === "completed" ? 100 : 0);
+          const isRunning = s.status === "pending" || s.status === "running";
+          const statusNote = s.status === "failed"
+            ? (s.error_message || s.status_message || "Failed")
+            : (s.status_message || "");
           return `<tr>
             <td class="mono">#${s.id}</td>
             <td><strong>${escapeHtml(s.name)}</strong><br/><span class="kpi-sub mono">${escapeHtml(s.target_spec)}</span></td>
             <td>${escapeHtml(s.source_type)} · ${escapeHtml(s.profile)}</td>
-            <td><span class="badge ${s.status === "completed" ? "badge-LOW" : s.status === "failed" ? "badge-CRITICAL" : "badge-MEDIUM"}">${escapeHtml(s.status)}</span></td>
+            <td>
+              <span class="badge ${s.status === "completed" ? "badge-LOW" : s.status === "failed" ? "badge-CRITICAL" : "badge-MEDIUM"}">${escapeHtml(s.status)} (${pct}%)</span>
+              ${isRunning ? `<div class="progress-track" style="margin-top:5px;width:130px;"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+              ${statusNote ? `<div class="kpi-sub" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(statusNote)}">${escapeHtml(statusNote)}</div>` : ""}
+            </td>
             <td class="tabular">${sum.hosts_up ?? "-"} hosts / ${sum.open_ports ?? "-"} ports</td>
             <td class="tabular">${sum.deduplicated_findings ?? "-"} CVEs (${sum.remediated_findings ?? 0} remediated)</td>
             <td>
@@ -514,4 +559,5 @@ document.addEventListener("DOMContentLoaded", () => {
 
   loadHealth();
   loadOverview();
+  loadScans();
 });

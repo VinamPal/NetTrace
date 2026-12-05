@@ -50,6 +50,13 @@
 
       <main class="content">
         <div id="global-toast" class="toast"></div>
+        <div id="active-scan-banner" class="scan-banner" style="display:none;">
+          <div class="scan-banner-head">
+            <span id="active-scan-label" class="mono">Scanning...</span>
+            <strong id="active-scan-pct" class="tabular">0%</strong>
+          </div>
+          <div class="progress-track"><div id="active-scan-bar" class="progress-fill" style="width:0%"></div></div>
+        </div>
 
         <!-- OVERVIEW VIEW -->
         <section id="view-overview" class="view-panel active">
@@ -198,16 +205,16 @@
                   <input id="live-name" type="text" required placeholder="e.g. VirtualBox Host-Only Sweep" />
                 </div>
                 <div class="form-field">
-                  <label>Target IP / CIDR (Must match authorized lab scope)</label>
-                  <input id="live-target" type="text" required value="192.168.56.0/24" />
+                  <label>Target IP / CIDR (Tip: use a single VM IP like 192.168.56.101 for fastest scan)</label>
+                  <input id="live-target" type="text" required value="192.168.56.101" placeholder="e.g. 192.168.56.101 or 192.168.56.0/24" />
                 </div>
                 <div class="form-field">
                   <label>Defensive Profile</label>
                   <select id="live-profile">
-                    <option value="quick_lab">Quick Lab (-sT -sV --top-ports 100)</option>
-                    <option value="standard_service" selected>Standard Service (-sT -sV --top-ports 1000)</option>
+                    <option value="quick_lab" selected>Quick Lab (-sT -sV --top-ports 100 -T4 -n)</option>
+                    <option value="standard_service">Standard Service (-sT -sV --top-ports 1000 -n)</option>
                     <option value="safe_nse_audit">Safe NSE Audit (banner, ssl-cert, http-title)</option>
-                    <option value="discovery">Host Discovery Only (-sn)</option>
+                    <option value="discovery">Host Discovery Only (-sn -n)</option>
                   </select>
                 </div>
                 <div class="form-field">

@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -61,11 +61,34 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine | None = None) -> None:
-    """Create all database tables if they do not already exist."""
+    """Create all database tables and apply lightweight SQLite column upgrades."""
     import app.db.models  # noqa: F401  # Ensure all ORM models are registered on Base.metadata
 
     target_engine = engine or get_engine()
     Base.metadata.create_all(bind=target_engine)
+    _ensure_sqlite_scan_job_columns(target_engine)
+
+
+def _ensure_sqlite_scan_job_columns(engine: Engine) -> None:
+    """Add new ScanJob progress columns to existing SQLite databases if missing."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(scan_jobs)")).fetchall()
+        }
+        if "progress_percent" not in cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE scan_jobs "
+                    "ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+        if "status_message" not in cols:
+            conn.execute(
+                text("ALTER TABLE scan_jobs ADD COLUMN status_message VARCHAR(255)")
+            )
 
 
 def get_db() -> Generator[Session]:

@@ -139,3 +139,45 @@ def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
     get_settings.cache_clear()
     db_session._engine = None
     db_session._session_factory = None
+
+
+def test_stale_scan_recovery_and_progress_fields(tmp_path: Path, monkeypatch) -> None:
+    from app.db.models import ScanJob
+
+    db_file = tmp_path / "recovery.db"
+    monkeypatch.setenv("NETTRACE_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("NETTRACE_DATA_DIR", str(tmp_path))
+
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None
+
+    engine = db_session.create_db_engine(f"sqlite:///{db_file.as_posix()}")
+    db_session.init_db(engine)
+    with db_session.sessionmaker(bind=engine)() as db:
+        db.add(
+            ScanJob(
+                name="Interrupted Scan",
+                target_spec="192.168.56.101",
+                status="running",
+                progress_percent=42,
+                status_message="Nmap Connect Scan: 45%",
+            )
+        )
+        db.commit()
+    engine.dispose()
+
+    # Boot app -> lifespan should mark the stale running scan as failed cleanly
+    app = create_app()
+    with TestClient(app) as client:
+        scans = client.get("/api/v1/scans").json()
+        assert len(scans) == 1
+        assert scans[0]["status"] == "failed"
+        assert scans[0]["progress_percent"] == 42
+        assert "Interrupted by server restart" in scans[0]["status_message"]
+
+    if db_session._engine is not None:
+        db_session._engine.dispose()
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None

@@ -19,7 +19,8 @@ from app.api.reports import router as reports_router
 from app.api.scans import router as scans_router
 from app.config import get_settings
 from app.core.exceptions import NetTraceError, ScopeViolationError
-from app.db.session import dispose_db, init_db
+from app.db.session import dispose_db, get_session_factory, init_db
+from app.services.pipeline import recover_interrupted_scans
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
@@ -31,6 +32,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     settings.ensure_directories()
     init_db()
+    with get_session_factory()() as db:
+        recover_interrupted_scans(db)
     try:
         yield
     finally:

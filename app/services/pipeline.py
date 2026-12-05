@@ -77,6 +77,8 @@ def create_live_scan_job(
         profile=request.profile.value,
         baseline_scan_id=request.baseline_scan_id,
         status="pending",
+        progress_percent=0,
+        status_message="Queued for execution",
     )
     db.add(job)
     db.commit()
@@ -198,10 +200,40 @@ def _ingest_parsed_result(
 
     job.summary_json = summary
     job.status = "completed"
+    job.progress_percent = 100
+    job.status_message = "Completed"
     job.completed_at = datetime.now(UTC)
     db.commit()
     db.refresh(job)
     return job
+
+
+def _update_scan_progress(db: Session, job: ScanJob, percent: int, message: str) -> None:
+    """Persist throttled scan progress percentage and phase message."""
+    clamped = max(0, min(100, int(percent)))
+    trimmed = message.strip()[:250]
+    if job.progress_percent == clamped and job.status_message == trimmed:
+        return
+    job.progress_percent = clamped
+    job.status_message = trimmed
+    db.commit()
+
+
+def recover_interrupted_scans(db: Session) -> int:
+    """Mark stale pending/running scans as failed after an unexpected server restart."""
+    stale = db.scalars(
+        select(ScanJob).where(ScanJob.status.in_(["pending", "running"]))
+    ).all()
+    if not stale:
+        return 0
+    now = datetime.now(UTC)
+    for job in stale:
+        job.status = "failed"
+        job.status_message = "Interrupted by server restart"
+        job.error_message = job.error_message or "Interrupted by server restart."
+        job.completed_at = now
+    db.commit()
+    return len(stale)
 
 
 def execute_live_scan_job(
@@ -220,8 +252,17 @@ def execute_live_scan_job(
             return None
 
         job.status = "running"
+        job.progress_percent = 5
+        job.status_message = "Validating authorized lab scope"
         job.error_message = None
         db.commit()
+
+        last_reported = {"pct": 5}
+
+        def _on_progress(pct: int, msg: str) -> None:
+            if pct >= last_reported["pct"] + 2 or pct in (10, 85) or msg != job.status_message:
+                last_reported["pct"] = pct
+                _update_scan_progress(db, job, pct, msg)
 
         try:
             scope = validate_target_spec(
@@ -230,8 +271,18 @@ def execute_live_scan_job(
                 allow_private_only=cfg.allow_private_only,
                 max_scan_hosts=cfg.max_scan_hosts,
             )
-            exec_res = run_nmap_scan(scope=scope, profile=job.profile, settings=cfg)
+            _update_scan_progress(db, job, 10, f"Launching Nmap ({job.profile})")
+            exec_res = run_nmap_scan(
+                scope=scope,
+                profile=job.profile,
+                settings=cfg,
+                progress_callback=_on_progress,
+            )
+            _update_scan_progress(db, job, 88, "Parsing Nmap XML output")
             parsed = parse_nmap_xml(exec_res.xml_bytes)
+            _update_scan_progress(
+                db, job, 92, "Correlating services & computing baseline delta"
+            )
             return _ingest_parsed_result(
                 db=db,
                 job=job,
@@ -244,6 +295,7 @@ def execute_live_scan_job(
             failed_job = db.get(ScanJob, scan_id)
             if failed_job is not None:
                 failed_job.status = "failed"
+                failed_job.status_message = f"Failed: {str(exc)[:200]}"
                 failed_job.error_message = str(exc)
                 failed_job.completed_at = datetime.now(UTC)
                 db.commit()

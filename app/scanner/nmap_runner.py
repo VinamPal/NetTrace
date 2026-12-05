@@ -1,7 +1,10 @@
-"""Safe subprocess Nmap runner with strict argument and timeout controls."""
+"""Safe streaming subprocess Nmap runner with timeout and live progress tracking."""
 
+import re
 import shutil
 import subprocess
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +13,14 @@ from app.core.exceptions import ScannerError
 from app.core.scope_guard import ValidatedScope
 from app.scanner.profiles import build_nmap_command
 from app.schemas.scan import ScanProfileName
+
+ProgressCallback = Callable[[int, str], None]
+
+_TASK_BEGIN_RE = re.compile(r'<taskbegin\b[^>]*\btask="([^"]+)"')
+_TASK_PROGRESS_RE = re.compile(
+    r'<taskprogress\b[^>]*\btask="([^"]+)"[^>]*\bpercent="([0-9.]+)"'
+    r'(?:[^>]*\bremaining="([0-9]+)")?'
+)
 
 
 @dataclass(frozen=True)
@@ -38,43 +49,115 @@ def resolve_nmap_executable(configured_path: str) -> str:
     )
 
 
+def _map_nmap_task_percent(task_name: str, task_pct: float) -> int:
+    """Map multi-phase Nmap task progress into monotonic 10-85% pipeline range."""
+    clamped = max(0.0, min(100.0, task_pct))
+    lowered = task_name.lower()
+    if "ping" in lowered or "arp" in lowered:
+        return int(round(10 + (clamped / 100.0) * 12))
+    if "connect" in lowered or "stealth" in lowered or "syn" in lowered:
+        return int(round(22 + (clamped / 100.0) * 43))
+    if "service" in lowered or "nse" in lowered or "os" in lowered:
+        return int(round(65 + (clamped / 100.0) * 20))
+    return int(round(15 + (clamped / 100.0) * 70))
+
+
 def run_nmap_scan(
     scope: ValidatedScope,
     profile: ScanProfileName | str = ScanProfileName.STANDARD_SERVICE,
     settings: Settings | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> NmapExecutionResult:
-    """Execute an allowlisted defensive Nmap scan and return XML bytes."""
+    """Execute an allowlisted defensive Nmap scan and stream progress updates."""
     cfg = settings or get_settings()
     executable = resolve_nmap_executable(cfg.nmap_path)
     cmd = build_nmap_command(executable, profile, scope)
 
     try:
-        completed = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            capture_output=True,
-            text=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             shell=False,
-            timeout=cfg.scan_timeout_seconds,
-            check=False,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise ScannerError(
-            f"Nmap scan timed out after {cfg.scan_timeout_seconds} seconds."
-        ) from exc
     except OSError as exc:
         raise ScannerError(f"Failed to invoke Nmap binary '{executable}': {exc}") from exc
 
-    stderr_text = completed.stderr.decode("utf-8", errors="replace").strip()
-    if completed.returncode != 0:
-        detail = stderr_text or f"exit code {completed.returncode}"
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        proc.kill()
+
+    timer = threading.Timer(cfg.scan_timeout_seconds, _on_timeout)
+    timer.daemon = True
+    timer.start()
+
+    stderr_chunks: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        if proc.stderr is None:
+            return
+        for chunk in iter(lambda: proc.stderr.read(4096), b""):
+            stderr_chunks.append(chunk)
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
+    stdout_chunks: list[bytes] = []
+    last_pct = 10
+
+    try:
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                stdout_chunks.append(raw_line)
+                if progress_callback is None:
+                    continue
+
+                line_str = raw_line.decode("utf-8", errors="replace")
+                prog_match = _TASK_PROGRESS_RE.search(line_str)
+                if prog_match:
+                    task_name = prog_match.group(1)
+                    task_pct = float(prog_match.group(2))
+                    remaining = prog_match.group(3)
+                    mapped = max(last_pct, _map_nmap_task_percent(task_name, task_pct))
+                    last_pct = mapped
+                    eta_part = f", ~{remaining}s left" if remaining else ""
+                    progress_callback(
+                        mapped,
+                        f"Nmap {task_name}: {task_pct:.0f}%{eta_part}",
+                    )
+                    continue
+
+                begin_match = _TASK_BEGIN_RE.search(line_str)
+                if begin_match:
+                    task_name = begin_match.group(1)
+                    mapped = max(last_pct, _map_nmap_task_percent(task_name, 0.0))
+                    last_pct = mapped
+                    progress_callback(mapped, f"Nmap starting: {task_name}")
+
+        return_code = proc.wait()
+        stderr_thread.join(timeout=2.0)
+    finally:
+        timer.cancel()
+
+    if timed_out.is_set():
+        raise ScannerError(
+            f"Nmap scan timed out after {cfg.scan_timeout_seconds} seconds."
+        )
+
+    stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+    if return_code != 0:
+        detail = stderr_text or f"exit code {return_code}"
         raise ScannerError(f"Nmap exited with non-zero status: {detail}")
 
-    if not completed.stdout or not completed.stdout.strip():
+    xml_bytes = b"".join(stdout_chunks)
+    if not xml_bytes.strip():
         raise ScannerError("Nmap completed without producing XML output.")
 
     return NmapExecutionResult(
         command=cmd,
-        xml_bytes=completed.stdout,
+        xml_bytes=xml_bytes,
         stderr=stderr_text,
-        return_code=completed.returncode,
+        return_code=return_code,
     )

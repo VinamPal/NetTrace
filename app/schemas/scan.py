@@ -36,6 +36,8 @@ class ScanJobResponse(BaseModel):
     profile: str
     baseline_scan_id: int | None
     status: str
+    progress_percent: int = 0
+    status_message: str | None = None
     error_message: str | None
     started_at: datetime
     completed_at: datetime | None
