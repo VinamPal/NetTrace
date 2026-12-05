@@ -1,0 +1,141 @@
+"""End-to-end integration tests for NetTrace REST API, Web GUI, and PDF/HTML reports."""
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.db import session as db_session
+from app.main import create_app
+
+
+def _make_isolated_client(tmp_path: Path, monkeypatch) -> TestClient:
+    db_file = tmp_path / "e2e_nettrace.db"
+    monkeypatch.setenv("NETTRACE_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("NETTRACE_DATA_DIR", str(tmp_path))
+
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None
+    app = create_app()
+    return TestClient(app)
+
+
+def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fixtures_dir = Path(__file__).parent / "fixtures"
+    xml_v1 = (fixtures_dir / "lab_scan_v1.xml").read_bytes()
+    xml_v2 = (fixtures_dir / "lab_scan_v2.xml").read_bytes()
+
+    with _make_isolated_client(tmp_path, monkeypatch) as client:
+        # 1. Seed offline lab intelligence
+        seed_resp = client.post("/api/v1/feeds/seed-demo")
+        assert seed_resp.status_code == 200
+        assert seed_resp.json()["cves_seeded"] >= 5
+
+        feed_status = client.get("/api/v1/feeds/status")
+        assert feed_status.status_code == 200
+        assert feed_status.json()["cached_cves"] >= 5
+
+        # 2. Upload Baseline Scan v1
+        r1 = client.post(
+            "/api/v1/scans/upload",
+            data={"name": "Lab Baseline", "allow_remote_intel": "false"},
+            files={"file": ("lab_scan_v1.xml", xml_v1, "application/xml")},
+        )
+        assert r1.status_code == 201
+        scan1 = r1.json()
+        assert scan1["status"] == "completed"
+        assert scan1["summary_json"]["hosts_up"] == 2
+        assert scan1["summary_json"]["open_ports"] == 6
+        assert scan1["summary_json"]["deduplicated_findings"] == 5
+
+        # 3. Upload Follow-up Scan v2 (auto-links baseline to Scan 1)
+        r2 = client.post(
+            "/api/v1/scans/upload",
+            data={"name": "Lab Follow-up", "allow_remote_intel": "false"},
+            files={"file": ("lab_scan_v2.xml", xml_v2, "application/xml")},
+        )
+        assert r2.status_code == 201
+        scan2 = r2.json()
+        assert scan2["baseline_scan_id"] == scan1["id"]
+        assert scan2["summary_json"]["new_ports"] == 1
+        assert scan2["summary_json"]["closed_ports"] == 3
+        assert scan2["summary_json"]["remediated_findings"] == 3
+
+        # 4. Verify Scan Delta endpoint
+        delta_resp = client.get(f"/api/v1/scans/{scan2['id']}/delta")
+        assert delta_resp.status_code == 200
+        delta = delta_resp.json()
+        assert len(delta["new_ports"]) == 1
+        assert len(delta["closed_ports"]) == 3
+        assert len(delta["remediated_findings"]) == 3
+
+        # 5. Verify Assets & Asset detail endpoints
+        assets_resp = client.get("/api/v1/assets")
+        assert assets_resp.status_code == 200
+        assets = assets_resp.json()
+        assert len(assets) == 2
+        detail_resp = client.get(f"/api/v1/assets/{assets[0]['id']}")
+        assert detail_resp.status_code == 200
+        assert "services" in detail_resp.json()
+
+        # 6. Verify Findings filtering (KEV & Remediated)
+        kev_resp = client.get("/api/v1/findings?kev_only=true")
+        assert kev_resp.status_code == 200
+        assert len(kev_resp.json()) == 2
+
+        rem_resp = client.get("/api/v1/findings?lifecycle_status=REMEDIATED")
+        assert rem_resp.status_code == 200
+        assert len(rem_resp.json()) == 3
+
+        # 7. Verify Dashboard Summary telemetry
+        dash_resp = client.get("/api/v1/dashboard/summary")
+        assert dash_resp.status_code == 200
+        dash = dash_resp.json()
+        assert dash["kpis"]["hosts_up"] == 2
+        assert dash["kpis"]["remediated_findings"] == 3
+        assert dash["funnel"]["raw_detections"] >= dash["funnel"]["deduplicated_findings"]
+        assert len(dash["headline_cves"]) >= 1
+
+        # 8. Verify HTML, JSON, and PDF Reports
+        html_rep = client.get(f"/api/v1/reports/{scan2['id']}?format=html")
+        assert html_rep.status_code == 200
+        assert "NetTrace Executive Vulnerability Assessment Report" in html_rep.text
+
+        json_rep = client.get("/api/v1/reports/latest?format=json")
+        assert json_rep.status_code == 200
+        assert json_rep.json()["scan"]["id"] == scan2["id"]
+
+        pdf_rep = client.get(f"/api/v1/reports/{scan2['id']}?format=pdf")
+        assert pdf_rep.status_code == 200
+        assert pdf_rep.headers["content-type"] == "application/pdf"
+        assert pdf_rep.content.startswith(b"%PDF-")
+
+        # 9. Verify live scan scope guard rejects public IP
+        blocked_resp = client.post(
+            "/api/v1/scans",
+            json={
+                "name": "Out of Scope",
+                "target_spec": "8.8.8.8",
+                "profile": "quick_lab",
+            },
+        )
+        assert blocked_resp.status_code == 403
+
+        # 10. Verify Web GUI routes
+        ui_resp = client.get("/dashboard")
+        assert ui_resp.status_code == 200
+        assert "NETTRACE" in ui_resp.text
+        assert "/static/app.js" in ui_resp.text
+
+        browser_root = client.get("/", headers={"Accept": "text/html"})
+        assert browser_root.status_code == 200
+        assert "Attack-Surface" in browser_root.text
+
+    if db_session._engine is not None:
+        db_session._engine.dispose()
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None

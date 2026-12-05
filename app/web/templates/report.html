@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>NetTrace Security Assessment Report - Scan #{{ scan.id }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 14mm 18mm 14mm;
+    }
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      color: #0f172a;
+      font-size: 10pt;
+      line-height: 1.45;
+      margin: 0;
+      padding: 20px;
+      background-color: #ffffff;
+    }
+    .header-bar {
+      background-color: #070d19;
+      color: #f8fafc;
+      padding: 16px 20px;
+      border-bottom: 4px solid #00b4d8;
+      margin-bottom: 18px;
+    }
+    .header-title {
+      font-size: 18pt;
+      font-weight: bold;
+      margin: 0 0 4px 0;
+      color: #ffffff;
+    }
+    .header-sub {
+      font-size: 9pt;
+      color: #94a3b8;
+      margin: 0;
+    }
+    h2 {
+      font-size: 12pt;
+      color: #0f172a;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 4px;
+      margin-top: 18px;
+      margin-bottom: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14px;
+    }
+    th, td {
+      border: 1px solid #e2e8f0;
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: top;
+      font-size: 9pt;
+    }
+    th {
+      background-color: #f1f5f9;
+      color: #334155;
+      font-weight: bold;
+      text-transform: uppercase;
+      font-size: 8pt;
+    }
+    .kpi-table td {
+      width: 25%;
+      text-align: center;
+      background-color: #f8fafc;
+      padding: 10px 6px;
+    }
+    .kpi-num {
+      font-size: 16pt;
+      font-weight: bold;
+      color: #0f172a;
+      display: block;
+    }
+    .kpi-lbl {
+      font-size: 8pt;
+      color: #64748b;
+      text-transform: uppercase;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 7.5pt;
+      font-weight: bold;
+      border-radius: 3px;
+      color: #ffffff;
+    }
+    .sev-CRITICAL { background-color: #dc2626; }
+    .sev-HIGH { background-color: #ea580c; }
+    .sev-MEDIUM { background-color: #d97706; }
+    .sev-LOW { background-color: #0284c7; }
+    .sev-INFO { background-color: #475569; }
+    .kev-pill {
+      background-color: #7f1d1d;
+      color: #fecaca;
+      padding: 1px 5px;
+      font-size: 7pt;
+      font-weight: bold;
+      border-radius: 3px;
+    }
+    .life-NEW { color: #dc2626; font-weight: bold; }
+    .life-REOPENED { color: #b91c1c; font-weight: bold; }
+    .life-PERSISTENT { color: #d97706; font-weight: bold; }
+    .life-REMEDIATED { color: #059669; font-weight: bold; }
+    .muted { color: #64748b; font-size: 8.5pt; }
+    .footer-note {
+      margin-top: 24px;
+      border-top: 1px solid #cbd5e1;
+      padding-top: 8px;
+      font-size: 8pt;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="header-bar">
+    <div class="header-title">NetTrace Executive Vulnerability Assessment Report</div>
+    <p class="header-sub">
+      Scan #{{ scan.id }}: {{ scan.name }} | Target: {{ scan.target_spec }} | Profile: {{ scan.profile }} | Generated: {{ generated_at }}
+    </p>
+  </div>
+
+  <h2>1. Executive Summary</h2>
+  <table class="kpi-table">
+    <tr>
+      <td>
+        <span class="kpi-num">{{ stats.hosts_up }}</span>
+        <span class="kpi-lbl">Hosts Up</span>
+      </td>
+      <td>
+        <span class="kpi-num">{{ stats.open_ports }}</span>
+        <span class="kpi-lbl">Open Ports</span>
+      </td>
+      <td>
+        <span class="kpi-num">{{ stats.active_findings }}</span>
+        <span class="kpi-lbl">Deduplicated CVEs</span>
+      </td>
+      <td>
+        <span class="kpi-num">{{ stats.kev_count }}</span>
+        <span class="kpi-lbl">CISA KEV Hits</span>
+      </td>
+    </tr>
+  </table>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Severity Breakdown</th>
+        <th>Critical</th>
+        <th>High</th>
+        <th>Medium</th>
+        <th>Low</th>
+        <th>Remediated (Since Baseline)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Active Count</td>
+        <td>{{ severity_counts.CRITICAL }}</td>
+        <td>{{ severity_counts.HIGH }}</td>
+        <td>{{ severity_counts.MEDIUM }}</td>
+        <td>{{ severity_counts.LOW }}</td>
+        <td><span class="life-REMEDIATED">{{ stats.remediated_findings }}</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if delta %}
+  <h2>2. Historical Baseline Delta (vs. Scan #{{ delta.baseline_scan_id }})</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Metric</th>
+        <th>Count</th>
+        <th>Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Newly Opened Ports</td>
+        <td>{{ delta.new_ports | length }}</td>
+        <td>
+          {% if delta.new_ports %}
+            {% for p in delta.new_ports %}{{ p.ip_address }}:{{ p.port }}/{{ p.protocol }}{% if not loop.last %}, {% endif %}{% endfor %}
+          {% else %}None{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <td>Closed / Hardened Ports</td>
+        <td>{{ delta.closed_ports | length }}</td>
+        <td>
+          {% if delta.closed_ports %}
+            {% for p in delta.closed_ports %}{{ p.ip_address }}:{{ p.port }}/{{ p.protocol }}{% if not loop.last %}, {% endif %}{% endfor %}
+          {% else %}None{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <td>New / Reopened CVEs</td>
+        <td>{{ (delta.new_findings | length) + (delta.reopened_findings | length) }}</td>
+        <td>
+          {% for f in delta.new_findings %}{{ f.cve_id }} ({{ f.ip_address }}:{{ f.port }}) {% endfor %}
+          {% for f in delta.reopened_findings %}[REOPENED] {{ f.cve_id }} ({{ f.ip_address }}:{{ f.port }}) {% endfor %}
+          {% if not delta.new_findings and not delta.reopened_findings %}None{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <td>Verified Remediated CVEs</td>
+        <td>{{ delta.remediated_findings | length }}</td>
+        <td>
+          {% if delta.remediated_findings %}
+            {% for f in delta.remediated_findings %}{{ f.cve_id }} ({{ f.ip_address }}:{{ f.port }}){% if not loop.last %}, {% endif %}{% endfor %}
+          {% else %}None{% endif %}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h2>{% if delta %}3{% else %}2{% endif %}. Discovered Attack Surface (Hosts &amp; Open Ports)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Host IP</th>
+        <th>Hostname</th>
+        <th>Operating System</th>
+        <th>Open Ports</th>
+        <th>Attack-Surface Score</th>
+        <th>Exposed Services</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for h in hosts %}
+      <tr>
+        <td><strong>{{ h.ip_address }}</strong></td>
+        <td>{{ h.hostname or "-" }}</td>
+        <td>{{ h.os_guess or "Unknown" }}</td>
+        <td>{{ h.open_port_count }}</td>
+        <td>{{ "%.1f"|format(h.attack_surface_score) }} / 100</td>
+        <td>
+          {% for s in h.services %}
+            {{ s.port }}/{{ s.protocol }} ({{ s.product or s.service_name or "unknown" }}{% if s.version %} {{ s.version }}{% endif %}){% if not loop.last %}<br />{% endif %}
+          {% else %}
+            <span class="muted">No open ports detected</span>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>{% if delta %}4{% else %}3{% endif %}. Prioritized &amp; Deduplicated Vulnerabilities</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Risk</th>
+        <th>CVE ID</th>
+        <th>Asset : Port</th>
+        <th>CVSS / EPSS</th>
+        <th>Sources</th>
+        <th>Lifecycle</th>
+        <th>Remediation Guidance</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in findings %}
+      <tr>
+        <td>
+          <span class="badge sev-{{ f.risk_tier }}">{{ f.risk_tier }}</span><br />
+          <span class="muted">{{ "%.1f"|format(f.composite_risk_score) }}</span>
+        </td>
+        <td>
+          <strong>{{ f.cve_id }}</strong>
+          {% if f.is_kev %}<br /><span class="kev-pill">CISA KEV</span>{% endif %}
+        </td>
+        <td>{{ f.ip_address }}:{{ f.port }}/{{ f.protocol }}<br /><span class="muted">{{ f.service_name or "" }}</span></td>
+        <td>
+          CVSS: {{ f.cvss_v3_score if f.cvss_v3_score is not none else "N/A" }}<br />
+          EPSS: {{ "%.1f%%"|format(f.epss_score * 100) if f.epss_score is not none else "N/A" }}
+        </td>
+        <td>{{ f.sources | join(", ") }}</td>
+        <td><span class="life-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+        <td>{{ f.remediation_note }}</td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="7" class="muted">No correlated vulnerabilities recorded for this scan.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="footer-note">
+    Generated by NetTrace (Defensive Network Attack-Surface Mapping &amp; Multi-Source Correlation Pipeline) — Authorized Lab Assessment Only.
+  </div>
+</body>
+</html>

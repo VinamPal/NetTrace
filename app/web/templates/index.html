@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetTrace — Attack-Surface &amp; Vulnerability Correlation</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">NT</div>
+        <div>
+          <div class="brand-title">NETTRACE</div>
+          <div class="brand-sub">Defensive Lab</div>
+        </div>
+      </div>
+
+      <nav class="nav-section">
+        <button class="nav-btn active" data-view="overview">Overview</button>
+        <button class="nav-btn active-crimson" data-view="new-scan">Scans</button>
+        <div class="nav-tree">
+          <button class="nav-sub-btn" data-view="new-scan">+ New Scan / Upload XML</button>
+          <button class="nav-sub-btn" data-view="scan-history">History &amp; Deltas</button>
+        </div>
+        <button class="nav-btn" data-view="assets">Attack Surface</button>
+        <button class="nav-btn" data-view="findings">Vulnerabilities</button>
+        <button class="nav-btn" data-view="reports">Reports</button>
+        <button class="nav-btn" data-view="feeds">Threat Feeds</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div>Authorized Lab Scope</div>
+        <div id="scope-chip" class="scope-chip mono">192.168.56.0/24</div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="search-box">
+          <input id="global-search" type="text" placeholder="Search IP, port, service, or CVE..." />
+        </div>
+        <div class="topbar-actions">
+          <span id="nmap-pill" class="pill-status">Checking scanner...</span>
+          <a class="btn btn-sm" href="/docs" target="_blank">API Docs</a>
+          <button id="refresh-all-btn" class="btn btn-sm btn-primary">Refresh</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="global-toast" class="toast"></div>
+
+        <!-- OVERVIEW VIEW -->
+        <section id="view-overview" class="view-panel active">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Attack-Surface &amp; Risk Overview</h1>
+              <p class="page-subtitle">Automated discovery, multi-source correlation (NVD + CISA KEV + EPSS), and remediation tracking.</p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-crimson" data-view="new-scan">+ New Scan / Upload</button>
+              <a class="btn" href="/api/v1/reports/latest?format=pdf" target="_blank">Export Latest PDF</a>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="card">
+              <div class="card-title">Hosts Up</div>
+              <div class="kpi-value-row">
+                <span id="kpi-hosts" class="kpi-value tabular">0</span>
+                <span class="delta-chip delta-neutral">Lab Live</span>
+              </div>
+              <div class="kpi-sub">Latest completed scan</div>
+            </div>
+            <div class="card">
+              <div class="card-title">Open Ports</div>
+              <div class="kpi-value-row">
+                <span id="kpi-ports" class="kpi-value tabular">0</span>
+                <span id="kpi-ports-delta" class="delta-chip delta-neutral">0 delta</span>
+              </div>
+              <div class="kpi-sub">Exposed network services</div>
+            </div>
+            <div class="card">
+              <div class="card-title">Active Deduplicated CVEs</div>
+              <div class="kpi-value-row">
+                <span id="kpi-findings" class="kpi-value tabular">0</span>
+                <span id="kpi-findings-delta" class="delta-chip delta-neg">0 KEV</span>
+              </div>
+              <div class="kpi-sub">Consolidated across sources</div>
+            </div>
+            <div class="card">
+              <div class="card-title">Verified Remediated</div>
+              <div class="kpi-value-row">
+                <span id="kpi-remediated" class="kpi-value tabular" style="color:#34d399;">0</span>
+                <span id="kpi-remediated-delta" class="delta-chip delta-pos">baseline</span>
+              </div>
+              <div class="kpi-sub">Closed since prior scan</div>
+            </div>
+          </div>
+
+          <div class="hero-grid">
+            <div class="card funnel-card">
+              <div class="funnel-col">
+                <div>
+                  <div class="card-title">Raw Detections</div>
+                  <div id="funnel-raw" class="funnel-num tabular">0</div>
+                  <div class="kpi-sub">Nmap CPE + NSE hits</div>
+                </div>
+                <div class="funnel-bar-wrap"><div class="funnel-shape" style="height:56px;"></div></div>
+              </div>
+              <div class="funnel-col">
+                <div>
+                  <div class="card-title">Deduplicated CVEs</div>
+                  <div id="funnel-dedup" class="funnel-num tabular">0</div>
+                  <div class="kpi-sub">Unique host:port:CVE</div>
+                </div>
+                <div class="funnel-bar-wrap"><div class="funnel-shape" style="height:40px;"></div></div>
+              </div>
+              <div class="funnel-col">
+                <div>
+                  <div class="card-title">Critical / CISA KEV</div>
+                  <div id="funnel-crit" class="funnel-num tabular">0</div>
+                  <div class="kpi-sub">Priority remediation</div>
+                </div>
+                <div class="funnel-bar-wrap"><div class="funnel-shape" style="height:24px;"></div></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Vulnerability Breakdown</div>
+              <div class="tab-strip">
+                <button class="tab-pill active" data-breakdown="by_severity">Severity</button>
+                <button class="tab-pill" data-breakdown="by_os">OS</button>
+                <button class="tab-pill" data-breakdown="by_lifecycle">Lifecycle</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:14px;">
+                <svg id="breakdown-donut-svg" width="120" height="120" viewBox="0 0 120 120"></svg>
+                <div id="breakdown-legend" style="flex:1;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="card">
+              <div class="card-title">Open Ports Found</div>
+              <div id="ports-telemetry" class="bar-list"></div>
+            </div>
+            <div class="card">
+              <div class="card-title">Identified Services</div>
+              <div id="services-telemetry" class="bar-list"></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="card-title" style="margin-bottom:8px;">Critical &amp; KEV Watchlist</div>
+            <div id="headline-cves" class="headline-grid"></div>
+          </div>
+        </section>
+
+        <!-- NEW SCAN / UPLOAD VIEW -->
+        <section id="view-new-scan" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Launch Scan or Ingest Artifact</h1>
+              <p class="page-subtitle">Run an allowlisted defensive Nmap profile or upload an Nmap XML / JSON output from your VirtualBox lab.</p>
+            </div>
+          </div>
+          <div class="split-grid">
+            <div class="card">
+              <div class="card-title">Upload Nmap XML / JSON (Offline Ready)</div>
+              <form id="upload-scan-form">
+                <div class="form-field">
+                  <label>Scan Name</label>
+                  <input id="upload-name" type="text" required placeholder="e.g. Metasploitable2 Baseline" />
+                </div>
+                <div class="form-field">
+                  <label>Baseline Scan (Optional Delta)</label>
+                  <select id="upload-baseline-select"></select>
+                </div>
+                <div class="form-field">
+                  <label>Scan File (.xml or .json)</label>
+                  <input id="upload-file" type="file" accept=".xml,.json" required />
+                </div>
+                <div class="form-field" style="display:flex;align-items:center;gap:8px;">
+                  <input id="upload-remote-intel" type="checkbox" style="width:auto;" />
+                  <label style="margin:0;">Query remote NVD/EPSS on cache miss (unchecked = offline cache only)</label>
+                </div>
+                <button type="submit" class="btn btn-primary">Ingest &amp; Correlate</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Live Defensive Nmap Scan</div>
+              <form id="live-scan-form">
+                <div class="form-field">
+                  <label>Scan Name</label>
+                  <input id="live-name" type="text" required placeholder="e.g. VirtualBox Host-Only Sweep" />
+                </div>
+                <div class="form-field">
+                  <label>Target IP / CIDR (Must match authorized lab scope)</label>
+                  <input id="live-target" type="text" required value="192.168.56.0/24" />
+                </div>
+                <div class="form-field">
+                  <label>Defensive Profile</label>
+                  <select id="live-profile">
+                    <option value="quick_lab">Quick Lab (-sT -sV --top-ports 100)</option>
+                    <option value="standard_service" selected>Standard Service (-sT -sV --top-ports 1000)</option>
+                    <option value="safe_nse_audit">Safe NSE Audit (banner, ssl-cert, http-title)</option>
+                    <option value="discovery">Host Discovery Only (-sn)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Baseline Scan (Optional Delta)</label>
+                  <select id="live-baseline-select"></select>
+                </div>
+                <button type="submit" class="btn btn-crimson">Launch Defensive Scan</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- SCAN HISTORY VIEW -->
+        <section id="view-scan-history" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Scan History &amp; Baseline Deltas</h1>
+              <p class="page-subtitle">Track recurring scans, port changes, and verified remediations.</p>
+            </div>
+          </div>
+          <div class="card table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Scan &amp; Target</th>
+                  <th>Mode / Profile</th>
+                  <th>Status</th>
+                  <th>Surface</th>
+                  <th>Findings</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="scans-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ASSETS VIEW -->
+        <section id="view-assets" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Attack Surface Inventory</h1>
+              <p class="page-subtitle">Persistent hosts discovered across scans with open-port gauges and risk scores.</p>
+            </div>
+          </div>
+          <div class="card table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>IP Address</th>
+                  <th>Hostname</th>
+                  <th>Operating System</th>
+                  <th>Open Ports</th>
+                  <th>Active CVEs</th>
+                  <th>Risk Score</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="assets-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- FINDINGS VIEW -->
+        <section id="view-findings" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Deduplicated Vulnerabilities</h1>
+              <p class="page-subtitle">Consolidated CVE findings ranked by composite risk (CVSS + EPSS + CISA KEV + exposure).</p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="tab-strip">
+              <button class="tab-pill active" data-finding-tab="ALL">All Findings</button>
+              <button class="tab-pill" data-finding-tab="NEW">New</button>
+              <button class="tab-pill" data-finding-tab="REMEDIATED">Remediated</button>
+              <button class="tab-pill" data-finding-tab="KEV">CISA KEV Only</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Risk</th>
+                    <th>CVE ID</th>
+                    <th>Asset : Port</th>
+                    <th>Service</th>
+                    <th>Sources</th>
+                    <th>Lifecycle</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="findings-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- REPORTS VIEW -->
+        <section id="view-reports" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Executive Assessment Reports</h1>
+              <p class="page-subtitle">Export audit-ready HTML, PDF, and JSON assessment reports.</p>
+            </div>
+          </div>
+          <div class="card table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Scan ID</th>
+                  <th>Name</th>
+                  <th>Target</th>
+                  <th>Export Formats</th>
+                </tr>
+              </thead>
+              <tbody id="reports-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- THREAT FEEDS VIEW -->
+        <section id="view-feeds" class="view-panel">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">Multi-Source Threat Intelligence Cache</h1>
+              <p class="page-subtitle">Manage local SQLite caching for NVD API v2.0, CISA KEV, and FIRST EPSS.</p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button id="seed-demo-btn" class="btn btn-primary">Seed Offline Lab Intel</button>
+              <button id="sync-kev-btn" class="btn">Sync Live CISA KEV</button>
+            </div>
+          </div>
+          <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);">
+            <div class="card"><div class="card-title">Cached CVEs</div><div id="feed-cached-cves" class="kpi-value tabular">0</div></div>
+            <div class="card"><div class="card-title">CISA KEV Entries</div><div id="feed-kev-cves" class="kpi-value tabular">0</div></div>
+            <div class="card"><div class="card-title">CPE Lookup Keys</div><div id="feed-cpe-keys" class="kpi-value tabular">0</div></div>
+          </div>
+          <div class="card table-wrap">
+            <div class="card-title">Recent Feed Sync Logs</div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Records Updated</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="feed-logs-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- DETAIL MODAL -->
+  <div id="detail-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title" style="margin:0;">Details</h3>
+        <button id="modal-close-btn" class="btn btn-sm">Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
