@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Vinam Pal. All Rights Reserved.
 """Cross-platform launcher for the NetTrace local Web GUI & API service."""
 
 import argparse

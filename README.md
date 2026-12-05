@@ -91,3 +91,11 @@ python3 run.py --seed-demo
 pytest
 ruff check .
 ```
+
+---
+
+## License & Copyright
+
+Copyright &copy; 2026 **Vinam Pal**. All Rights Reserved.
+
+This software and all accompanying source files, templates, and documentation are proprietary intellectual property protected under copyright law. See [LICENSE](LICENSE) for full terms.

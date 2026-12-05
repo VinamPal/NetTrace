@@ -261,7 +261,7 @@ def test_archive_unarchive_and_interactive_dashboard_scan_filter(
             == 200
         )
 
-        # Dashboard HTML contains interactive overview & Show Archived controls
+        # Dashboard HTML contains interactive overview, Show Archived controls, and copyright notice
         ui_html = client.get("/dashboard").text
         assert "overview-scan-select" in ui_html
         assert "history-show-archived" in ui_html
@@ -269,6 +269,12 @@ def test_archive_unarchive_and_interactive_dashboard_scan_filter(
         assert "findings-show-archived" in ui_html
         assert "reports-show-archived" in ui_html
         assert "finding-tier-chip" in ui_html
+        assert "Vinam Pal" in ui_html
+        assert "All Rights Reserved" in ui_html
+
+        rep_html = client.get(f"/api/v1/reports/{s1['id']}?format=html").text
+        assert "Vinam Pal" in rep_html
+        assert "All Rights Reserved" in rep_html
 
     if db_session._engine is not None:
         db_session._engine.dispose()

@@ -49,7 +49,7 @@
 - [x] `app/web/templates/index.html`, `report.html`, `app/web/static/styles.css`, `app.js` — Dark SOC Web GUI dashboard
 - [x] `app/main.py` — FastAPI entrypoint (static mount, API routers, browser UI & API docs)
 - [x] `run.py` — Cross-platform launcher (`--host`, `--port`, `--no-browser`, `--seed-demo`)
-- [x] `README.md`, `.env.example`, `pyproject.toml` — Portable configuration & Windows/Kali Linux deployment guide
+- [x] `README.md`, `LICENSE`, `.env.example`, `pyproject.toml` — Proprietary license (`All Rights Reserved`), portable configuration & deployment guide
 - [x] `docs/MINOR_PROJECT_REPORT.md`, `docs/NetTrace_Minor_Project_Report.docx` — Shivalik College (VMSB UTU) Minor Project Report (Markdown & formatted Word document with embedded diagrams and blank personal/academic placeholders)
 
 ## Test & Lint Verification
@@ -61,6 +61,7 @@
 - **Phase 6 `pytest`:** `29 passed` (added `tests/test_launcher.py` + live Uvicorn HTTP smoke test on `/api/v1/health`, `/dashboard`, `/static/*`, `/scans/upload`, and `/reports/latest?format=pdf`)
 - **Live Progress, Report, Open-Target & Delete Upgrade `pytest`:** `31 passed` (added unrestricted IP/subnet mode, streaming Nmap `--stats-every 2s`, scan date/time, `include_history` PDF toggle, active host OS/device/vendor details, and delete/clear actions for scans, reports, assets, and findings)
 - **Archive Kebab Menus & Interactive Overview Upgrade `pytest`:** `32 passed` (replaced inline row Delete buttons with `⋯` menus containing Archive/Unarchive + Delete across Scans, Reports, Assets, and Findings; added scan filter selector, clickable KPIs/Funnel/Telemetry bars/Watchlist modals, and interactive Breakdown Donut)
+- **License, Copyright & Funnel Boundary Fix `pytest`:** `32 passed` (added `LICENSE`, `pyproject.toml`/`README.md`/UI/report copyright notices for Vinam Pal, and removed negative-margin overlap on `.funnel-col-interactive` and `.bar-row-interactive`)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap

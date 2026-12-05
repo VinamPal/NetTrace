@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Vinam Pal. All Rights Reserved.
 """FastAPI application entrypoint for NetTrace."""
 
 import inspect
