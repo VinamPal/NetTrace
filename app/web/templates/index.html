@@ -245,6 +245,7 @@
                 <tr>
                   <th>ID</th>
                   <th>Scan &amp; Target</th>
+                  <th>Date &amp; Time</th>
                   <th>Mode / Profile</th>
                   <th>Status</th>
                   <th>Surface</th>
@@ -324,6 +325,10 @@
               <h1 class="page-title">Executive Assessment Reports</h1>
               <p class="page-subtitle">Export audit-ready HTML, PDF, and JSON assessment reports.</p>
             </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
+              <input id="report-include-history" type="checkbox" style="width:auto;" />
+              Include historical baseline delta &amp; remediated data
+            </label>
           </div>
           <div class="card table-wrap">
             <table class="data-table">
@@ -331,6 +336,7 @@
                 <tr>
                   <th>Scan ID</th>
                   <th>Name</th>
+                  <th>Date &amp; Time</th>
                   <th>Target</th>
                   <th>Export Formats</th>
                 </tr>

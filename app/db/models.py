@@ -59,6 +59,8 @@ class Asset(Base):
     ip_address: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mac_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mac_vendor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    device_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     os_family: Mapped[str | None] = mapped_column(String(128), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -87,6 +89,9 @@ class HostSnapshot(Base):
     status: Mapped[str] = mapped_column(String(24), default="up", nullable=False)
     os_guess: Mapped[str | None] = mapped_column(String(255), nullable=True)
     os_accuracy: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    os_vendor: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    device_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    mac_vendor: Mapped[str | None] = mapped_column(String(255), nullable=True)
     open_port_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     attack_surface_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 

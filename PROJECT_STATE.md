@@ -59,7 +59,7 @@
 - **Phase 4 `pytest`:** `26 passed` (added `tests/test_risk_scorer.py`, `tests/test_correlator_and_delta.py`)
 - **Phase 5 `pytest`:** `27 passed` (added `tests/test_api_and_reports.py` covering end-to-end upload, delta diff, KEV/remediated filters, Web GUI, HTML, JSON, and PDF export)
 - **Phase 6 `pytest`:** `29 passed` (added `tests/test_launcher.py` + live Uvicorn HTTP smoke test on `/api/v1/health`, `/dashboard`, `/static/*`, `/scans/upload`, and `/reports/latest?format=pdf`)
-- **Live Progress & Offline Upgrade `pytest`:** `30 passed` (added streaming Nmap `--stats-every 2s` + `-n` + `--host-timeout`, `progress_percent` & `status_message` DB auto-migration, stale scan recovery, and offline cache-only fallback)
+- **Live Progress & Report Upgrade `pytest`:** `30 passed` (added streaming Nmap `--stats-every 2s` + `-n` + `--host-timeout`, `progress_percent` & `status_message`, SQLite column auto-migration, scan date/time in History & Reports, `include_history` PDF toggle, and active host OS/device/vendor details)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap

@@ -25,13 +25,22 @@ class ReportFormat(StrEnum):
     JSON = "json"
 
 
-def _export_report(db: Session, scan_id: int | None, fmt: ReportFormat) -> Response:
+def _export_report(
+    db: Session,
+    scan_id: int | None,
+    fmt: ReportFormat,
+    include_history: bool,
+) -> Response:
     if fmt == ReportFormat.JSON:
-        return JSONResponse(content=build_report_context(db, scan_id))
+        return JSONResponse(
+            content=build_report_context(db, scan_id, include_history=include_history)
+        )
     if fmt == ReportFormat.HTML:
-        return HTMLResponse(content=render_report_html(db, scan_id))
+        return HTMLResponse(
+            content=render_report_html(db, scan_id, include_history=include_history)
+        )
 
-    pdf_bytes = render_report_pdf(db, scan_id)
+    pdf_bytes = render_report_pdf(db, scan_id, include_history=include_history)
     label = f"scan_{scan_id}" if scan_id is not None else "latest"
     return Response(
         content=pdf_bytes,
@@ -46,9 +55,10 @@ def _export_report(db: Session, scan_id: int | None, fmt: ReportFormat) -> Respo
 def download_latest_report(
     db: Annotated[Session, Depends(get_db)],
     format: Annotated[ReportFormat, Query()] = ReportFormat.HTML,
+    include_history: Annotated[bool, Query()] = False,
 ) -> Response:
     """Export the executive report for the most recent completed scan."""
-    return _export_report(db, None, format)
+    return _export_report(db, None, format, include_history)
 
 
 @router.get("/{scan_id}")
@@ -56,6 +66,7 @@ def download_scan_report(
     scan_id: int,
     db: Annotated[Session, Depends(get_db)],
     format: Annotated[ReportFormat, Query()] = ReportFormat.HTML,
+    include_history: Annotated[bool, Query()] = False,
 ) -> Response:
     """Export the executive report for a specific completed scan."""
-    return _export_report(db, scan_id, format)
+    return _export_report(db, scan_id, format, include_history)

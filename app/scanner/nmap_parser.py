@@ -15,6 +15,23 @@ from app.schemas.asset import ParsedHost, ParsedScanResult, ParsedService
 
 _CVE_PATTERN = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
 
+_KNOWN_VIRTUAL_OUIS: dict[str, tuple[str, str]] = {
+    "08:00:27": ("Oracle VirtualBox", "Virtual Machine"),
+    "00:0C:29": ("VMware", "Virtual Machine"),
+    "00:50:56": ("VMware", "Virtual Machine"),
+    "00:05:69": ("VMware", "Virtual Machine"),
+    "52:54:00": ("QEMU / KVM", "Virtual Machine"),
+    "00:15:5D": ("Microsoft Hyper-V", "Virtual Machine"),
+}
+
+
+def _infer_oui_details(mac_address: str | None) -> tuple[str | None, str | None]:
+    """Infer NIC vendor and device type for well-known virtualization OUIs."""
+    if not mac_address:
+        return None, None
+    prefix = mac_address.strip().upper()[:8]
+    return _KNOWN_VIRTUAL_OUIS.get(prefix, (None, None))
+
 
 def _extract_cves_from_text(text: str | None) -> list[str]:
     """Return deduplicated uppercase CVE IDs found in NSE script output."""
@@ -94,6 +111,7 @@ def _parse_host_element(host_el: Element) -> ParsedHost | None:
 
     ip_address: str | None = None
     mac_address: str | None = None
+    mac_vendor: str | None = None
     for addr_el in host_el.findall("address"):
         addr_type = addr_el.attrib.get("addrtype", "")
         addr = addr_el.attrib.get("addr")
@@ -101,6 +119,7 @@ def _parse_host_element(host_el: Element) -> ParsedHost | None:
             ip_address = addr
         elif addr_type == "mac" and addr:
             mac_address = addr
+            mac_vendor = addr_el.attrib.get("vendor") or None
 
     if not ip_address:
         return None
@@ -114,6 +133,8 @@ def _parse_host_element(host_el: Element) -> ParsedHost | None:
 
     os_guess: str | None = None
     os_accuracy: int | None = None
+    os_vendor: str | None = None
+    device_type: str | None = None
     os_el = host_el.find("os")
     if os_el is not None:
         best_acc = -1
@@ -128,20 +149,42 @@ def _parse_host_element(host_el: Element) -> ParsedHost | None:
                 best_acc = acc
                 os_guess = name
                 os_accuracy = acc
+                first_class = osmatch_el.find("osclass")
+                if first_class is not None:
+                    os_vendor = first_class.attrib.get("vendor") or None
+                    device_type = first_class.attrib.get("type") or None
 
     services: list[ParsedService] = []
+    service_ostype: str | None = None
     ports_el = host_el.find("ports")
     if ports_el is not None:
         for port_el in ports_el.findall("port"):
             services.append(_parse_service_element(port_el))
+            if not service_ostype:
+                svc_el = port_el.find("service")
+                if svc_el is not None and svc_el.attrib.get("ostype"):
+                    service_ostype = svc_el.attrib.get("ostype")
+
+    oui_vendor, oui_device = _infer_oui_details(mac_address)
+    if not mac_vendor:
+        mac_vendor = oui_vendor
+    if not device_type:
+        device_type = oui_device
+    if not os_guess and service_ostype:
+        os_guess = f"{service_ostype} (service banner)"
+    if not os_vendor and service_ostype:
+        os_vendor = service_ostype
 
     return ParsedHost(
         ip_address=ip_address,
         hostname=hostname,
         mac_address=mac_address,
+        mac_vendor=mac_vendor,
         status=status,
         os_guess=os_guess,
         os_accuracy=os_accuracy,
+        os_vendor=os_vendor,
+        device_type=device_type,
         services=services,
     )
 

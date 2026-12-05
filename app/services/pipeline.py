@@ -114,6 +114,8 @@ def _ingest_parsed_result(
                 ip_address=host.ip_address,
                 hostname=host.hostname,
                 mac_address=host.mac_address,
+                mac_vendor=host.mac_vendor,
+                device_type=host.device_type,
                 os_family=host.os_guess,
                 first_seen_at=now,
                 last_seen_at=now,
@@ -126,6 +128,10 @@ def _ingest_parsed_result(
                 asset.hostname = host.hostname
             if host.mac_address:
                 asset.mac_address = host.mac_address
+            if host.mac_vendor:
+                asset.mac_vendor = host.mac_vendor
+            if host.device_type:
+                asset.device_type = host.device_type
             if host.os_guess:
                 asset.os_family = host.os_guess
             asset.last_seen_at = now
@@ -142,6 +148,9 @@ def _ingest_parsed_result(
             status=host.status,
             os_guess=host.os_guess,
             os_accuracy=host.os_accuracy,
+            os_vendor=host.os_vendor,
+            device_type=host.device_type,
+            mac_vendor=host.mac_vendor,
             open_port_count=open_ports,
             attack_surface_score=host_score,
         )

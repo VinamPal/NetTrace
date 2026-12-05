@@ -99,14 +99,25 @@ def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
         assert dash["funnel"]["raw_detections"] >= dash["funnel"]["deduplicated_findings"]
         assert len(dash["headline_cves"]) >= 1
 
-        # 8. Verify HTML, JSON, and PDF Reports
+        # 8. Verify HTML, JSON, and PDF Reports (default excludes historical delta)
         html_rep = client.get(f"/api/v1/reports/{scan2['id']}?format=html")
         assert html_rep.status_code == 200
         assert "NetTrace Executive Vulnerability Assessment Report" in html_rep.text
+        assert "Historical Baseline Delta" not in html_rep.text
+        assert "Oracle VirtualBox" in html_rep.text
+        assert "Virtual Machine" in html_rep.text
+        assert "CVE-2011-2523" not in html_rep.text  # remediated in prior scan
+
+        html_hist = client.get(f"/api/v1/reports/{scan2['id']}?format=html&include_history=true")
+        assert html_hist.status_code == 200
+        assert "Historical Baseline Delta" in html_hist.text
+        assert "CVE-2011-2523" in html_hist.text
 
         json_rep = client.get("/api/v1/reports/latest?format=json")
         assert json_rep.status_code == 200
         assert json_rep.json()["scan"]["id"] == scan2["id"]
+        assert json_rep.json()["include_history"] is False
+        assert json_rep.json()["delta"] is None
 
         pdf_rep = client.get(f"/api/v1/reports/{scan2['id']}?format=pdf")
         assert pdf_rep.status_code == 200

@@ -33,6 +33,8 @@ def test_parse_nmap_xml_fixture() -> None:
     assert host1.ip_address == "192.168.56.101"
     assert host1.hostname == "metasploitable.lab.local"
     assert host1.mac_address == "08:00:27:AA:BB:01"
+    assert host1.mac_vendor == "Oracle VirtualBox"
+    assert host1.device_type == "Virtual Machine"
     assert host1.os_guess == "Linux 2.6.9 - 2.6.33"
     assert host1.os_accuracy == 96
     assert len(host1.services) == 4

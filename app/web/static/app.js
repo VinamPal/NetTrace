@@ -28,6 +28,44 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+function formatDateTime(isoStr) {
+  if (!isoStr) return "-";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function renderReportsTable() {
+  const repEl = document.getElementById("reports-table-body");
+  if (!repEl) return;
+  const includeHist = document.getElementById("report-include-history")?.checked ? "true" : "false";
+  const done = state.scans.filter((s) => s.status === "completed");
+  repEl.innerHTML = done.length
+    ? done
+        .map(
+          (s) => `<tr>
+            <td class="mono">#${s.id}</td>
+            <td>${escapeHtml(s.name)}</td>
+            <td class="tabular">${escapeHtml(formatDateTime(s.started_at))}</td>
+            <td class="mono">${escapeHtml(s.target_spec)}</td>
+            <td>
+              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=html&include_history=${includeHist}" target="_blank">Preview HTML</a>
+              <a class="btn btn-sm btn-primary" href="/api/v1/reports/${s.id}?format=pdf&include_history=${includeHist}" target="_blank">Download PDF</a>
+              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=json&include_history=${includeHist}" target="_blank">JSON</a>
+            </td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="5" class="kpi-sub">Complete a scan first to export reports.</td></tr>`;
+}
+
 async function apiJson(url, options = {}) {
   const res = await fetch(url, options);
   if (!res.ok) {
@@ -235,7 +273,7 @@ async function loadScans() {
 
     const tbody = document.getElementById("scans-table-body");
     if (!scans.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="kpi-sub">No scans executed or uploaded yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="kpi-sub">No scans executed or uploaded yet.</td></tr>`;
     } else {
       tbody.innerHTML = scans
         .map((s) => {
@@ -245,9 +283,14 @@ async function loadScans() {
           const statusNote = s.status === "failed"
             ? (s.error_message || s.status_message || "Failed")
             : (s.status_message || "");
+          const startedText = formatDateTime(s.started_at);
+          const completedSub = s.completed_at
+            ? `Done: ${formatDateTime(s.completed_at)}`
+            : "In progress";
           return `<tr>
             <td class="mono">#${s.id}</td>
             <td><strong>${escapeHtml(s.name)}</strong><br/><span class="kpi-sub mono">${escapeHtml(s.target_spec)}</span></td>
+            <td class="tabular">${escapeHtml(startedText)}<br/><span class="kpi-sub">${escapeHtml(completedSub)}</span></td>
             <td>${escapeHtml(s.source_type)} · ${escapeHtml(s.profile)}</td>
             <td>
               <span class="badge ${s.status === "completed" ? "badge-LOW" : s.status === "failed" ? "badge-CRITICAL" : "badge-MEDIUM"}">${escapeHtml(s.status)} (${pct}%)</span>
@@ -258,33 +301,14 @@ async function loadScans() {
             <td class="tabular">${sum.deduplicated_findings ?? "-"} CVEs (${sum.remediated_findings ?? 0} remediated)</td>
             <td>
               ${s.status === "completed" ? `<button class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
-              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf" target="_blank">PDF</a>` : ""}
+              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
             </td>
           </tr>`;
         })
         .join("");
     }
 
-    const repEl = document.getElementById("reports-table-body");
-    if (repEl) {
-      const done = scans.filter((s) => s.status === "completed");
-      repEl.innerHTML = done.length
-        ? done
-            .map(
-              (s) => `<tr>
-                <td class="mono">#${s.id}</td>
-                <td>${escapeHtml(s.name)}</td>
-                <td class="mono">${escapeHtml(s.target_spec)}</td>
-                <td>
-                  <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=html" target="_blank">Preview HTML</a>
-                  <a class="btn btn-sm btn-primary" href="/api/v1/reports/${s.id}?format=pdf" target="_blank">Download PDF</a>
-                  <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=json" target="_blank">JSON</a>
-                </td>
-              </tr>`
-            )
-            .join("")
-        : `<tr><td colspan="4" class="kpi-sub">Complete a scan first to export reports.</td></tr>`;
-    }
+    renderReportsTable();
   } catch (err) {
     showToast(`Failed to load scans: ${err.message}`, true);
   }
@@ -413,7 +437,8 @@ async function inspectAsset(assetId) {
       .join("");
     openModal(
       `Host Attack Surface: ${a.ip_address}`,
-      `<p class="page-subtitle">Hostname: ${escapeHtml(a.hostname || "-")} | OS: ${escapeHtml(a.os_family || "Unknown")} | Risk Score: <strong>${a.latest_risk_score.toFixed(1)}</strong></p>
+      `<p class="page-subtitle">Hostname: ${escapeHtml(a.hostname || "-")} | Device: ${escapeHtml(a.device_type || "Unknown")} | Vendor: ${escapeHtml(a.mac_vendor || a.os_vendor || "Unknown")}</p>
+      <p class="page-subtitle">MAC: <span class="mono">${escapeHtml(a.mac_address || "N/A")}</span> | OS: ${escapeHtml(a.os_family || "Unknown")} | Risk Score: <strong>${a.latest_risk_score.toFixed(1)}</strong></p>
       <table class="data-table"><thead><tr><th>Port</th><th>Service</th><th>Product / Version</th><th>CPE 2.3</th></tr></thead><tbody>${svcs || "<tr><td colspan='4'>No services observed</td></tr>"}</tbody></table>`
     );
   } catch (err) {
@@ -556,6 +581,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+  document.getElementById("report-include-history")?.addEventListener("change", renderReportsTable);
 
   loadHealth();
   loadOverview();

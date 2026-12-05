@@ -27,9 +27,12 @@ class ParsedHost(BaseModel):
     ip_address: str
     hostname: str | None = None
     mac_address: str | None = None
+    mac_vendor: str | None = None
     status: str = "up"
     os_guess: str | None = None
     os_accuracy: int | None = None
+    os_vendor: str | None = None
+    device_type: str | None = None
     services: list[ParsedService] = Field(default_factory=list)
 
 

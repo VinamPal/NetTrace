@@ -69,26 +69,53 @@ def init_db(engine: Engine | None = None) -> None:
     _ensure_sqlite_scan_job_columns(target_engine)
 
 
+def _ensure_table_columns(
+    engine: Engine,
+    table_name: str,
+    column_defs: dict[str, str],
+) -> None:
+    """Safely add missing columns to an existing SQLite table."""
+    with engine.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+        }
+        for col_name, col_type in column_defs.items():
+            if col_name not in existing:
+                conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+                )
+
+
 def _ensure_sqlite_scan_job_columns(engine: Engine) -> None:
-    """Add new ScanJob progress columns to existing SQLite databases if missing."""
+    """Add new schema columns to existing SQLite databases if missing."""
     if engine.dialect.name != "sqlite":
         return
-    with engine.begin() as conn:
-        cols = {
-            row[1]
-            for row in conn.execute(text("PRAGMA table_info(scan_jobs)")).fetchall()
-        }
-        if "progress_percent" not in cols:
-            conn.execute(
-                text(
-                    "ALTER TABLE scan_jobs "
-                    "ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0"
-                )
-            )
-        if "status_message" not in cols:
-            conn.execute(
-                text("ALTER TABLE scan_jobs ADD COLUMN status_message VARCHAR(255)")
-            )
+    _ensure_table_columns(
+        engine,
+        "scan_jobs",
+        {
+            "progress_percent": "INTEGER NOT NULL DEFAULT 0",
+            "status_message": "VARCHAR(255)",
+        },
+    )
+    _ensure_table_columns(
+        engine,
+        "assets",
+        {
+            "mac_vendor": "VARCHAR(255)",
+            "device_type": "VARCHAR(128)",
+        },
+    )
+    _ensure_table_columns(
+        engine,
+        "host_snapshots",
+        {
+            "os_vendor": "VARCHAR(128)",
+            "device_type": "VARCHAR(128)",
+            "mac_vendor": "VARCHAR(255)",
+        },
+    )
 
 
 def get_db() -> Generator[Session]:

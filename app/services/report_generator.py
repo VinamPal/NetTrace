@@ -50,7 +50,12 @@ def _resolve_target_scan(db: Session, scan_id: int | None) -> ScanJob:
     return scan
 
 
-def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, Any]:
+def build_report_context(
+    db: Session,
+    scan_id: int | None = None,
+    *,
+    include_history: bool = False,
+) -> dict[str, Any]:
     """Assemble structured executive summary, attack surface, delta, and findings."""
     scan = _resolve_target_scan(db, scan_id)
     snapshots = db.scalars(
@@ -69,9 +74,13 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
             continue
         asset_ids.append(asset.id)
         ip_by_asset[asset.id] = asset.ip_address
-        if snap.status.lower() == "up":
+        is_up = snap.status.lower() == "up"
+        if is_up:
             hosts_up += 1
         open_ports_total += snap.open_port_count
+
+        if not is_up:
+            continue
 
         services = db.scalars(
             select(ServiceObservation)
@@ -85,7 +94,13 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
             {
                 "ip_address": asset.ip_address,
                 "hostname": asset.hostname,
+                "status": snap.status.upper(),
+                "mac_address": asset.mac_address,
+                "mac_vendor": snap.mac_vendor or asset.mac_vendor,
+                "device_type": snap.device_type or asset.device_type,
                 "os_guess": snap.os_guess or asset.os_family,
+                "os_accuracy": snap.os_accuracy,
+                "os_vendor": snap.os_vendor,
                 "open_port_count": snap.open_port_count,
                 "attack_surface_score": snap.attack_surface_score,
                 "services": [
@@ -95,6 +110,7 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
                         "service_name": s.service_name,
                         "product": s.product,
                         "version": s.version,
+                        "extrainfo": s.extrainfo,
                         "cpe_23": s.cpe_23,
                     }
                     for s in services
@@ -129,6 +145,8 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
         is_remediated = f.lifecycle_status == "REMEDIATED"
         if is_remediated:
             remediated_count += 1
+            if not include_history:
+                continue
         else:
             active_count += 1
             if f.risk_tier in severity_counts:
@@ -154,16 +172,21 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
             }
         )
 
-    delta_row = db.scalar(select(ScanDelta).where(ScanDelta.scan_id == scan.id))
+    delta_row = (
+        db.scalar(select(ScanDelta).where(ScanDelta.scan_id == scan.id))
+        if include_history
+        else None
+    )
 
     return {
         "scan": ScanJobResponse.model_validate(scan).model_dump(mode="json"),
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        "include_history": include_history,
         "stats": {
             "hosts_up": hosts_up,
             "open_ports": open_ports_total,
             "active_findings": active_count,
-            "remediated_findings": remediated_count,
+            "remediated_findings": remediated_count if include_history else 0,
             "kev_count": kev_count,
         },
         "severity_counts": severity_counts,
@@ -173,16 +196,26 @@ def build_report_context(db: Session, scan_id: int | None = None) -> dict[str, A
     }
 
 
-def render_report_html(db: Session, scan_id: int | None = None) -> str:
+def render_report_html(
+    db: Session,
+    scan_id: int | None = None,
+    *,
+    include_history: bool = False,
+) -> str:
     """Render the executive report to HTML using Jinja2."""
-    context = build_report_context(db, scan_id)
+    context = build_report_context(db, scan_id, include_history=include_history)
     template = _jinja_env().get_template("report.html")
     return template.render(**context)
 
 
-def render_report_pdf(db: Session, scan_id: int | None = None) -> bytes:
+def render_report_pdf(
+    db: Session,
+    scan_id: int | None = None,
+    *,
+    include_history: bool = False,
+) -> bytes:
     """Render the executive HTML report into PDF bytes (WeasyPrint or xhtml2pdf)."""
-    html_content = render_report_html(db, scan_id)
+    html_content = render_report_html(db, scan_id, include_history=include_history)
 
     try:
         from weasyprint import HTML  # type: ignore[import-not-found]

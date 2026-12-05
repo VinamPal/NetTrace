@@ -152,7 +152,7 @@
         <th>High</th>
         <th>Medium</th>
         <th>Low</th>
-        <th>Remediated (Since Baseline)</th>
+        {% if include_history %}<th>Remediated (Since Baseline)</th>{% endif %}
       </tr>
     </thead>
     <tbody>
@@ -162,12 +162,12 @@
         <td>{{ severity_counts.HIGH }}</td>
         <td>{{ severity_counts.MEDIUM }}</td>
         <td>{{ severity_counts.LOW }}</td>
-        <td><span class="life-REMEDIATED">{{ stats.remediated_findings }}</span></td>
+        {% if include_history %}<td><span class="life-REMEDIATED">{{ stats.remediated_findings }}</span></td>{% endif %}
       </tr>
     </tbody>
   </table>
 
-  {% if delta %}
+  {% if include_history and delta %}
   <h2>2. Historical Baseline Delta (vs. Scan #{{ delta.baseline_scan_id }})</h2>
   <table>
     <thead>
@@ -218,39 +218,57 @@
   </table>
   {% endif %}
 
-  <h2>{% if delta %}3{% else %}2{% endif %}. Discovered Attack Surface (Hosts &amp; Open Ports)</h2>
+  <h2>{% if include_history and delta %}3{% else %}2{% endif %}. Discovered Attack Surface (Active Hosts &amp; Open Ports)</h2>
   <table>
     <thead>
       <tr>
-        <th>Host IP</th>
-        <th>Hostname</th>
+        <th>Active Host</th>
+        <th>Device &amp; Vendor</th>
         <th>Operating System</th>
-        <th>Open Ports</th>
-        <th>Attack-Surface Score</th>
-        <th>Exposed Services</th>
+        <th>Ports &amp; Risk</th>
+        <th>Exposed Services &amp; CPE</th>
       </tr>
     </thead>
     <tbody>
       {% for h in hosts %}
       <tr>
-        <td><strong>{{ h.ip_address }}</strong></td>
-        <td>{{ h.hostname or "-" }}</td>
-        <td>{{ h.os_guess or "Unknown" }}</td>
-        <td>{{ h.open_port_count }}</td>
-        <td>{{ "%.1f"|format(h.attack_surface_score) }} / 100</td>
+        <td>
+          <strong>{{ h.ip_address }}</strong> <span class="badge" style="background-color:#059669;">{{ h.status }}</span><br />
+          <span class="muted">Host: {{ h.hostname or "-" }}</span><br />
+          <span class="muted">MAC: {{ h.mac_address or "N/A" }}</span>
+        </td>
+        <td>
+          <strong>Device:</strong> {{ h.device_type or "Unknown" }}<br />
+          <strong>NIC Vendor:</strong> {{ h.mac_vendor or "N/A" }}<br />
+          <strong>OS Vendor:</strong> {{ h.os_vendor or "Unknown" }}
+        </td>
+        <td>
+          {{ h.os_guess or "Unknown" }}
+          {% if h.os_accuracy %}<br /><span class="muted">Confidence: {{ h.os_accuracy }}%</span>{% endif %}
+        </td>
+        <td>
+          {{ h.open_port_count }} open<br />
+          <span class="muted">Score: {{ "%.1f"|format(h.attack_surface_score) }} / 100</span>
+        </td>
         <td>
           {% for s in h.services %}
-            {{ s.port }}/{{ s.protocol }} ({{ s.product or s.service_name or "unknown" }}{% if s.version %} {{ s.version }}{% endif %}){% if not loop.last %}<br />{% endif %}
+            <strong>{{ s.port }}/{{ s.protocol }}</strong> ({{ s.product or s.service_name or "unknown" }}{% if s.version %} {{ s.version }}{% endif %}{% if s.extrainfo %} — {{ s.extrainfo }}{% endif %})
+            {% if s.cpe_23 %}<br /><span class="muted">{{ s.cpe_23 }}</span>{% endif %}
+            {% if not loop.last %}<br />{% endif %}
           {% else %}
             <span class="muted">No open ports detected</span>
           {% endfor %}
         </td>
       </tr>
+      {% else %}
+      <tr>
+        <td colspan="5" class="muted">No active hosts discovered in this scan.</td>
+      </tr>
       {% endfor %}
     </tbody>
   </table>
 
-  <h2>{% if delta %}4{% else %}3{% endif %}. Prioritized &amp; Deduplicated Vulnerabilities</h2>
+  <h2>{% if include_history and delta %}4{% else %}3{% endif %}. Prioritized &amp; Deduplicated Vulnerabilities</h2>
   <table>
     <thead>
       <tr>
@@ -259,7 +277,7 @@
         <th>Asset : Port</th>
         <th>CVSS / EPSS</th>
         <th>Sources</th>
-        <th>Lifecycle</th>
+        {% if include_history %}<th>Lifecycle</th>{% endif %}
         <th>Remediation Guidance</th>
       </tr>
     </thead>
@@ -280,12 +298,12 @@
           EPSS: {{ "%.1f%%"|format(f.epss_score * 100) if f.epss_score is not none else "N/A" }}
         </td>
         <td>{{ f.sources | join(", ") }}</td>
-        <td><span class="life-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>
+        {% if include_history %}<td><span class="life-{{ f.lifecycle_status }}">{{ f.lifecycle_status }}</span></td>{% endif %}
         <td>{{ f.remediation_note }}</td>
       </tr>
       {% else %}
       <tr>
-        <td colspan="7" class="muted">No correlated vulnerabilities recorded for this scan.</td>
+        <td colspan="{% if include_history %}7{% else %}6{% endif %}" class="muted">No correlated vulnerabilities recorded for this scan.</td>
       </tr>
       {% endfor %}
     </tbody>
