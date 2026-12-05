@@ -23,6 +23,7 @@ class ScanCreateRequest(BaseModel):
     target_spec: str = Field(min_length=1, max_length=512)
     profile: ScanProfileName = ScanProfileName.STANDARD_SERVICE
     baseline_scan_id: int | None = None
+    allow_remote_intel: bool = True
 
 
 class ScanJobResponse(BaseModel):

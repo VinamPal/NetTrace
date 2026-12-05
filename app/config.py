@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     scan_timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
     # Threat intelligence settings
+    offline_mode: bool = False
     nvd_api_key: str = ""
     feed_cache_ttl_hours: int = Field(default=24, ge=1, le=720)
 

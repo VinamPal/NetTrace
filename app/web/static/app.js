@@ -450,6 +450,7 @@ document.addEventListener("DOMContentLoaded", () => {
       baseline_scan_id: document.getElementById("live-baseline-select").value
         ? Number(document.getElementById("live-baseline-select").value)
         : null,
+      allow_remote_intel: document.getElementById("live-remote-intel").checked,
     };
     try {
       const job = await apiJson("/api/v1/scans", {

@@ -50,6 +50,7 @@
 - [x] `app/main.py` — FastAPI entrypoint (static mount, API routers, browser UI & API docs)
 - [x] `run.py` — Cross-platform launcher (`--host`, `--port`, `--no-browser`, `--seed-demo`)
 - [x] `README.md`, `.env.example`, `pyproject.toml` — Portable configuration & Windows/Kali Linux deployment guide
+- [x] `docs/MINOR_PROJECT_REPORT.md`, `docs/NetTrace_Minor_Project_Report.docx` — Shivalik College (VMSB UTU) Minor Project Report (Markdown & formatted Word document with embedded diagrams and blank personal/academic placeholders)
 
 ## Test & Lint Verification
 - **Phase 1 `pytest`:** `9 passed` (`tests/test_scope_guard.py`, `tests/test_db_health.py`)

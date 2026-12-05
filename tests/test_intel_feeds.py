@@ -240,6 +240,15 @@ def test_feed_manager_offline_seed_and_http_error(tmp_path: Path) -> None:
 
             with pytest.raises(FeedError, match="HTTP 503"):
                 failing_nvd.fetch_by_keyword("openssh 4.7p1")
+
+            # Service lookup degrades gracefully when offline/unavailable instead of failing scan
+            fallback_hits = fm.lookup_cves_for_service(
+                cpe_23="cpe:2.3:a:unknown:offline_svc:1.0:*:*:*:*:*:*:*",
+                product="offline_svc",
+                version="1.0",
+                allow_remote=True,
+            )
+            assert fallback_hits == []
     finally:
         db.close()
         db.get_bind().dispose()

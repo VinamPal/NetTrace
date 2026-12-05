@@ -214,6 +214,10 @@
                   <label>Baseline Scan (Optional Delta)</label>
                   <select id="live-baseline-select"></select>
                 </div>
+                <div class="form-field" style="display:flex;align-items:center;gap:8px;">
+                  <input id="live-remote-intel" type="checkbox" style="width:auto;" />
+                  <label style="margin:0;">Query remote NVD/EPSS on cache miss (unchecked = offline cache only)</label>
+                </div>
                 <button type="submit" class="btn btn-crimson">Launch Defensive Scan</button>
               </form>
             </div>

@@ -319,10 +319,19 @@ class FeedManager:
         if not allow_remote:
             return []
 
-        if cache_key.startswith("cpe:"):
-            records = self.nvd_client.fetch_by_cpe(cache_key[4:])
-        else:
-            records = self.nvd_client.fetch_by_keyword(cache_key[3:])
+        try:
+            if cache_key.startswith("cpe:"):
+                records = self.nvd_client.fetch_by_cpe(cache_key[4:])
+            else:
+                records = self.nvd_client.fetch_by_keyword(cache_key[3:])
+        except FeedError as exc:
+            self._log_sync("nvd", "failed", 0, f"Offline/remote error for {cache_key}: {exc}")
+            if cached is not None and cached.cve_ids_json:
+                vulns = self.db.scalars(
+                    select(Vulnerability).where(Vulnerability.cve_id.in_(cached.cve_ids_json))
+                ).all()
+                return [_vuln_to_record(v) for v in vulns]
+            return []
 
         self._overlay_cached_kev(records)
         self.upsert_vulnerabilities(records)

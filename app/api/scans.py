@@ -60,11 +60,12 @@ def launch_live_scan(
     """Validate defensive scope and queue a background Nmap scan."""
     settings = get_settings()
     job = create_live_scan_job(db=db, request=request, settings=settings)
+    allow_remote = False if settings.offline_mode else request.allow_remote_intel
     background_tasks.add_task(
         execute_live_scan_job,
         job.id,
         settings,
-        True,
+        allow_remote,
         get_session_factory(),
     )
     return job
