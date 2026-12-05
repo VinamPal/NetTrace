@@ -28,10 +28,10 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     database_url: str = f"sqlite:///{(PROJECT_ROOT / 'data' / 'nettrace.db').as_posix()}"
 
-    # Defensive lab scope guard
-    allowed_cidrs: str = "192.168.56.0/24,10.0.2.0/24,127.0.0.1/32"
-    allow_private_only: bool = True
-    max_scan_hosts: int = Field(default=1024, ge=1, le=65536)
+    # Target scope configuration (empty allowed_cidrs + allow_private_only=False allows any IP/CIDR)
+    allowed_cidrs: str = ""
+    allow_private_only: bool = False
+    max_scan_hosts: int = Field(default=4096, ge=1, le=65536)
 
     # Scanner settings
     nmap_path: str = "nmap"

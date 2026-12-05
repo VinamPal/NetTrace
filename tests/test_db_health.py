@@ -54,7 +54,7 @@ def test_health_and_root_endpoints(tmp_path: Path, monkeypatch) -> None:
         payload = health_resp.json()
         assert payload["status"] == "ok"
         assert payload["database"] == "connected"
-        assert "192.168.56.0/24" in payload["allowed_cidrs"]
+        assert payload["unrestricted_targets"] is True
 
     if db_session._engine is not None:
         db_session._engine.dispose()

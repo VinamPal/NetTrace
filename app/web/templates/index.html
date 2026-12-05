@@ -31,8 +31,8 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div>Authorized Lab Scope</div>
-        <div id="scope-chip" class="scope-chip mono">192.168.56.0/24</div>
+        <div>Target Scope</div>
+        <div id="scope-chip" class="scope-chip mono">Any IP / Subnet</div>
       </div>
     </aside>
 
@@ -205,8 +205,8 @@
                   <input id="live-name" type="text" required placeholder="e.g. VirtualBox Host-Only Sweep" />
                 </div>
                 <div class="form-field">
-                  <label>Target IP / CIDR (Tip: use a single VM IP like 192.168.56.101 for fastest scan)</label>
-                  <input id="live-target" type="text" required value="192.168.56.101" placeholder="e.g. 192.168.56.101 or 192.168.56.0/24" />
+                  <label>Target IP or Subnet (CIDR)</label>
+                  <input id="live-target" type="text" required value="192.168.56.101" placeholder="e.g. 192.168.56.101 or 10.71.193.0/24" />
                 </div>
                 <div class="form-field">
                   <label>Defensive Profile</label>

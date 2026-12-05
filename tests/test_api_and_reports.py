@@ -124,12 +124,23 @@ def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
         assert pdf_rep.headers["content-type"] == "application/pdf"
         assert pdf_rep.content.startswith(b"%PDF-")
 
-        # 9. Verify live scan scope guard rejects public IP
+        # 9. Verify arbitrary IP/subnet target is accepted while flag injection is blocked
+        monkeypatch.setattr("app.api.scans.execute_live_scan_job", lambda *_a, **_kw: None)
+        any_ip_resp = client.post(
+            "/api/v1/scans",
+            json={
+                "name": "Arbitrary Subnet Scan",
+                "target_spec": "10.71.193.0/24",
+                "profile": "quick_lab",
+            },
+        )
+        assert any_ip_resp.status_code == 202
+
         blocked_resp = client.post(
             "/api/v1/scans",
             json={
-                "name": "Out of Scope",
-                "target_spec": "8.8.8.8",
+                "name": "Flag Injection",
+                "target_spec": "-iL /etc/passwd",
                 "profile": "quick_lab",
             },
         )

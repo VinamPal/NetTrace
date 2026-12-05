@@ -16,7 +16,7 @@ router = APIRouter(tags=["health"])
 
 
 class HealthResponse(BaseModel):
-    """System readiness and defensive scope status."""
+    """System readiness and target scope status."""
 
     status: str
     app_name: str
@@ -26,6 +26,7 @@ class HealthResponse(BaseModel):
     nmap_resolved_path: str | None
     allowed_cidrs: list[str]
     allow_private_only: bool
+    unrestricted_targets: bool
 
 
 def _resolve_nmap_binary(configured_path: str) -> str | None:
@@ -42,6 +43,7 @@ def health_check(db: Annotated[Session, Depends(get_db)]) -> HealthResponse:
     db.execute(text("SELECT 1"))
     settings = get_settings()
     resolved_nmap = _resolve_nmap_binary(settings.nmap_path)
+    cidrs = settings.allowed_cidr_list
 
     return HealthResponse(
         status="ok",
@@ -50,6 +52,7 @@ def health_check(db: Annotated[Session, Depends(get_db)]) -> HealthResponse:
         database="connected",
         nmap_available=resolved_nmap is not None,
         nmap_resolved_path=resolved_nmap,
-        allowed_cidrs=settings.allowed_cidr_list,
+        allowed_cidrs=cidrs,
         allow_private_only=settings.allow_private_only,
+        unrestricted_targets=not cidrs and not settings.allow_private_only,
     )

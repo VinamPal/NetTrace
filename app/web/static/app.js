@@ -165,7 +165,9 @@ async function loadHealth() {
     const pill = document.getElementById("nmap-pill");
     pill.textContent = h.nmap_available ? "Nmap: Ready" : "Nmap: Upload Mode (Binary Missing)";
     pill.className = h.nmap_available ? "pill-status ok" : "pill-status warn";
-    document.getElementById("scope-chip").textContent = h.allowed_cidrs.join(", ");
+    document.getElementById("scope-chip").textContent = h.unrestricted_targets
+      ? "Any IP / Subnet"
+      : (h.allowed_cidrs.length ? h.allowed_cidrs.join(", ") : "Private Space Only");
   } catch (err) {
     showToast(`Health check error: ${err.message}`, true);
   }

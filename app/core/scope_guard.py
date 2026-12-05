@@ -41,10 +41,10 @@ def parse_allowed_networks(allowed_cidrs: list[str]) -> list[IPNetwork]:
 
 def _validate_single_network(
     token: str,
-    allowed_networks: list[IPNetwork],
+    allowed_networks: list[IPNetwork] | None,
     allow_private_only: bool,
 ) -> IPNetwork:
-    """Parse and validate a single IP or CIDR token against defensive rules."""
+    """Parse and validate a single IP or CIDR token against safety rules."""
     cleaned = token.strip()
     if not cleaned:
         raise ScopeViolationError("Empty target token is not permitted.")
@@ -69,29 +69,30 @@ def _validate_single_network(
             f"Target '{cleaned}' is outside private/loopback space; external targets are blocked."
         )
 
-    same_family = (
-        allowed for allowed in allowed_networks if type(target_net) is type(allowed)
-    )
-    if not any(target_net.subnet_of(allowed) for allowed in same_family):
-        allowed_str = ", ".join(str(n) for n in allowed_networks)
-        raise ScopeViolationError(
-            f"Target '{cleaned}' is outside authorized lab CIDRs ({allowed_str})."
+    if allowed_networks:
+        same_family = (
+            allowed for allowed in allowed_networks if type(target_net) is type(allowed)
         )
+        if not any(target_net.subnet_of(allowed) for allowed in same_family):
+            allowed_str = ", ".join(str(n) for n in allowed_networks)
+            raise ScopeViolationError(
+                f"Target '{cleaned}' is outside authorized CIDRs ({allowed_str})."
+            )
 
     return target_net
 
 
 def validate_target_spec(
     target_spec: str,
-    allowed_cidrs: list[str],
-    allow_private_only: bool = True,
-    max_scan_hosts: int = 1024,
+    allowed_cidrs: list[str] | None = None,
+    allow_private_only: bool = False,
+    max_scan_hosts: int = 4096,
 ) -> ValidatedScope:
     """Validate a comma- or whitespace-separated target IP/CIDR specification."""
     if not target_spec or not target_spec.strip():
         raise ScopeViolationError("Target specification cannot be empty.")
 
-    allowed_networks = parse_allowed_networks(allowed_cidrs)
+    allowed_networks = parse_allowed_networks(allowed_cidrs) if allowed_cidrs else None
     raw_tokens = [tok for part in target_spec.split(",") for tok in part.split() if tok.strip()]
     if not raw_tokens:
         raise ScopeViolationError("Target specification contains no valid targets.")
