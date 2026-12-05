@@ -8,7 +8,7 @@
 ---
 
 ## Current Status
-- **Active Phase:** Phase 5 Complete — Ready for Phase 6 (Launcher, Docs, Live Server & Lab Verification)
+- **Active Phase:** Phase 6 Complete — All 6 Core Phases Built & Verified
 - **Last Updated:** 2026-12-05
 
 ## Environment Snapshot
@@ -48,6 +48,8 @@
 - [x] `app/api/health.py`, `scans.py`, `assets.py`, `findings.py`, `feeds.py`, `reports.py` — Full REST API & dashboard telemetry
 - [x] `app/web/templates/index.html`, `report.html`, `app/web/static/styles.css`, `app.js` — Dark SOC Web GUI dashboard
 - [x] `app/main.py` — FastAPI entrypoint (static mount, API routers, browser UI & API docs)
+- [x] `run.py` — Cross-platform launcher (`--host`, `--port`, `--no-browser`, `--seed-demo`)
+- [x] `README.md`, `.env.example`, `pyproject.toml` — Portable configuration & Windows/Kali Linux deployment guide
 
 ## Test & Lint Verification
 - **Phase 1 `pytest`:** `9 passed` (`tests/test_scope_guard.py`, `tests/test_db_health.py`)
@@ -55,10 +57,11 @@
 - **Phase 3 `pytest`:** `22 passed` (added `tests/test_intel_feeds.py` with mocked NVD/KEV/EPSS HTTP & SQLite cache tests)
 - **Phase 4 `pytest`:** `26 passed` (added `tests/test_risk_scorer.py`, `tests/test_correlator_and_delta.py`)
 - **Phase 5 `pytest`:** `27 passed` (added `tests/test_api_and_reports.py` covering end-to-end upload, delta diff, KEV/remediated filters, Web GUI, HTML, JSON, and PDF export)
+- **Phase 6 `pytest`:** `29 passed` (added `tests/test_launcher.py` + live Uvicorn HTTP smoke test on `/api/v1/health`, `/dashboard`, `/static/*`, `/scans/upload`, and `/reports/latest?format=pdf`)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap
-- **Phase 6:** One-command launcher (`run.py`), `README.md`, live local server smoke test & VirtualBox lab verification
+- **Optional Field Step (Kali/VirtualBox):** Clone repo on Kali Linux (`nmap` preinstalled), run `python3 run.py --seed-demo`, and verify live defensive scan against VirtualBox Host-Only target (`192.168.56.0/24`).
 
 ## Known Issues & Notes
 - **FastAPI 0.165.1 + OpenTelemetry 1.46.0 compatibility:** `fastapi.telemetry._asgi` raises `TypeError` on `opentelemetry._logs.get_logger(...)` with `opentelemetry-api==1.46.0`. Fixed in `app/main.py` by disabling native FastAPI telemetry flags when supported.

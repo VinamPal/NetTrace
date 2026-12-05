@@ -75,3 +75,12 @@ def get_db() -> Generator[Session]:
         yield session
     finally:
         session.close()
+
+
+def dispose_db() -> None:
+    """Dispose the singleton engine and clear cached session state on shutdown."""
+    global _engine, _session_factory
+    if _engine is not None:
+        _engine.dispose()
+        _engine = None
+    _session_factory = None

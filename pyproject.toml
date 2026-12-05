@@ -2,6 +2,7 @@
 name = "nettrace"
 version = "0.1.0"
 description = "Automated Network Attack-Surface Mapping and Multi-Source Vulnerability Correlation Pipeline"
+authors = [{ name = "Vinam Pal" }]
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
