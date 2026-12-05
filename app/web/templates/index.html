@@ -65,22 +65,25 @@
               <h1 class="page-title">Attack-Surface &amp; Risk Overview</h1>
               <p class="page-subtitle">Automated discovery, multi-source correlation (NVD + CISA KEV + EPSS), and remediation tracking.</p>
             </div>
-            <div style="display:flex;gap:8px;">
+            <div class="header-actions">
+              <select id="overview-scan-select" class="scan-filter-select" aria-label="Filter overview by scan">
+                <option value="">Latest Active Scan</option>
+              </select>
               <button class="btn btn-crimson" data-view="new-scan">+ New Scan / Upload</button>
-              <a class="btn" href="/api/v1/reports/latest?format=pdf" target="_blank">Export Latest PDF</a>
+              <a id="overview-export-pdf" class="btn" href="/api/v1/reports/latest?format=pdf&include_history=false" target="_blank">Export Latest PDF</a>
             </div>
           </div>
 
           <div class="kpi-grid">
-            <div class="card">
+            <div class="card card-interactive" role="button" tabindex="0" data-kpi-action="hosts" title="Click to inspect discovered hosts">
               <div class="card-title">Hosts Up</div>
               <div class="kpi-value-row">
                 <span id="kpi-hosts" class="kpi-value tabular">0</span>
-                <span class="delta-chip delta-neutral">Lab Live</span>
+                <span id="kpi-hosts-scope" class="delta-chip delta-neutral">Latest</span>
               </div>
-              <div class="kpi-sub">Latest completed scan</div>
+              <div class="kpi-sub">Click to open Attack Surface</div>
             </div>
-            <div class="card">
+            <div class="card card-interactive" role="button" tabindex="0" data-kpi-action="ports" title="Click to inspect open ports across hosts">
               <div class="card-title">Open Ports</div>
               <div class="kpi-value-row">
                 <span id="kpi-ports" class="kpi-value tabular">0</span>
@@ -88,15 +91,15 @@
               </div>
               <div class="kpi-sub">Exposed network services</div>
             </div>
-            <div class="card">
+            <div class="card card-interactive" role="button" tabindex="0" data-kpi-action="findings" title="Click to view active vulnerabilities">
               <div class="card-title">Active Deduplicated CVEs</div>
               <div class="kpi-value-row">
                 <span id="kpi-findings" class="kpi-value tabular">0</span>
                 <span id="kpi-findings-delta" class="delta-chip delta-neg">0 KEV</span>
               </div>
-              <div class="kpi-sub">Consolidated across sources</div>
+              <div class="kpi-sub">Click to triage CVEs</div>
             </div>
-            <div class="card">
+            <div class="card card-interactive" role="button" tabindex="0" data-kpi-action="remediated" title="Click to view verified remediated findings">
               <div class="card-title">Verified Remediated</div>
               <div class="kpi-value-row">
                 <span id="kpi-remediated" class="kpi-value tabular" style="color:#34d399;">0</span>
@@ -108,7 +111,7 @@
 
           <div class="hero-grid">
             <div class="card funnel-card">
-              <div class="funnel-col">
+              <div class="funnel-col funnel-col-interactive" role="button" tabindex="0" data-funnel-action="raw" title="Inspect raw discovered hosts and ports">
                 <div>
                   <div class="card-title">Raw Detections</div>
                   <div id="funnel-raw" class="funnel-num tabular">0</div>
@@ -116,7 +119,7 @@
                 </div>
                 <div class="funnel-bar-wrap"><div class="funnel-shape" style="height:56px;"></div></div>
               </div>
-              <div class="funnel-col">
+              <div class="funnel-col funnel-col-interactive" role="button" tabindex="0" data-funnel-action="dedup" title="View all deduplicated vulnerabilities">
                 <div>
                   <div class="card-title">Deduplicated CVEs</div>
                   <div id="funnel-dedup" class="funnel-num tabular">0</div>
@@ -124,7 +127,7 @@
                 </div>
                 <div class="funnel-bar-wrap"><div class="funnel-shape" style="height:40px;"></div></div>
               </div>
-              <div class="funnel-col">
+              <div class="funnel-col funnel-col-interactive" role="button" tabindex="0" data-funnel-action="crit" title="Drill down into Critical & KEV vulnerabilities">
                 <div>
                   <div class="card-title">Critical / CISA KEV</div>
                   <div id="funnel-crit" class="funnel-num tabular">0</div>
@@ -238,7 +241,13 @@
               <h1 class="page-title">Scan History &amp; Baseline Deltas</h1>
               <p class="page-subtitle">Track recurring scans, port changes, and verified remediations.</p>
             </div>
-            <button id="clear-scans-btn" class="btn btn-danger btn-sm">Clear All Scan Data</button>
+            <div class="header-actions">
+              <label class="toggle-inline">
+                <input id="history-show-archived" type="checkbox" style="width:auto;" />
+                Show Archived
+              </label>
+              <button id="clear-scans-btn" class="btn btn-danger btn-sm">Clear All Scan Data</button>
+            </div>
           </div>
           <div class="card table-wrap">
             <table class="data-table">
@@ -266,7 +275,13 @@
               <h1 class="page-title">Attack Surface Inventory</h1>
               <p class="page-subtitle">Persistent hosts discovered across scans with open-port gauges and risk scores.</p>
             </div>
-            <button id="clear-assets-btn" class="btn btn-danger btn-sm">Clear Inventory</button>
+            <div class="header-actions">
+              <label class="toggle-inline">
+                <input id="assets-show-archived" type="checkbox" style="width:auto;" />
+                Show Archived
+              </label>
+              <button id="clear-assets-btn" class="btn btn-danger btn-sm">Clear Inventory</button>
+            </div>
           </div>
           <div class="card table-wrap">
             <table class="data-table">
@@ -293,6 +308,12 @@
               <h1 class="page-title">Deduplicated Vulnerabilities</h1>
               <p class="page-subtitle">Consolidated CVE findings ranked by composite risk (CVSS + EPSS + CISA KEV + exposure).</p>
             </div>
+            <div class="header-actions">
+              <label class="toggle-inline">
+                <input id="findings-show-archived" type="checkbox" style="width:auto;" />
+                Show Archived
+              </label>
+            </div>
           </div>
           <div class="card">
             <div class="tab-strip">
@@ -300,6 +321,7 @@
               <button class="tab-pill" data-finding-tab="NEW">New</button>
               <button class="tab-pill" data-finding-tab="REMEDIATED">Remediated</button>
               <button class="tab-pill" data-finding-tab="KEV">CISA KEV Only</button>
+              <button id="finding-tier-chip" type="button" class="filter-chip" style="display:none;" title="Clear severity tier filter"></button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -327,10 +349,16 @@
               <h1 class="page-title">Executive Assessment Reports</h1>
               <p class="page-subtitle">Export audit-ready HTML, PDF, and JSON assessment reports.</p>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
-              <input id="report-include-history" type="checkbox" style="width:auto;" />
-              Include historical baseline delta &amp; remediated data
-            </label>
+            <div class="header-actions">
+              <label class="toggle-inline">
+                <input id="reports-show-archived" type="checkbox" style="width:auto;" />
+                Show Archived
+              </label>
+              <label class="toggle-inline">
+                <input id="report-include-history" type="checkbox" style="width:auto;" />
+                Include historical baseline delta &amp; remediated data
+              </label>
+            </div>
           </div>
           <div class="card table-wrap">
             <table class="data-table">
@@ -340,7 +368,7 @@
                   <th>Name</th>
                   <th>Date &amp; Time</th>
                   <th>Target</th>
-                  <th>Export Formats</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="reports-table-body"></tbody>

@@ -16,11 +16,13 @@ router = APIRouter(prefix="/assets", tags=["assets"])
 def list_assets(
     db: Annotated[Session, Depends(get_db)],
     search: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
 ) -> list[dict[str, Any]]:
     """List discovered network assets ordered by latest composite risk score."""
-    assets = db.scalars(
-        select(Asset).order_by(Asset.latest_risk_score.desc(), Asset.ip_address.asc())
-    ).all()
+    stmt = select(Asset).order_by(Asset.latest_risk_score.desc(), Asset.ip_address.asc())
+    if not include_archived:
+        stmt = stmt.where(Asset.is_archived.is_(False))
+    assets = db.scalars(stmt).all()
 
     term = search.strip().lower() if search else None
     results: list[dict[str, Any]] = []
@@ -65,6 +67,7 @@ def list_assets(
                 "status": latest_snap.status if latest_snap else "unknown",
                 "active_finding_count": len(active_findings),
                 "kev_count": kev_count,
+                "is_archived": asset.is_archived,
                 "first_seen_at": asset.first_seen_at,
                 "last_seen_at": asset.last_seen_at,
             }
@@ -167,6 +170,28 @@ def clear_all_assets(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
         db.delete(asset)
     db.commit()
     return {"status": "cleared", "deleted_assets": count}
+
+
+@router.post("/{asset_id}/archive")
+def archive_asset(asset_id: int, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Archive an asset from the active attack-surface inventory."""
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"Asset {asset_id} not found.")
+    asset.is_archived = True
+    db.commit()
+    return {"id": asset.id, "is_archived": True}
+
+
+@router.post("/{asset_id}/unarchive")
+def unarchive_asset(asset_id: int, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Restore an archived asset to the active attack-surface inventory."""
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"Asset {asset_id} not found.")
+    asset.is_archived = False
+    db.commit()
+    return {"id": asset.id, "is_archived": False}
 
 
 @router.delete("/{asset_id}", status_code=204)

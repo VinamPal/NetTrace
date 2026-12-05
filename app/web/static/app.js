@@ -2,13 +2,121 @@ const state = {
   activeView: "overview",
   breakdownTab: "by_severity",
   findingTab: "ALL",
+  findingTier: null,
+  overviewScanId: "",
   dashboard: null,
   scans: [],
   assets: [],
   findings: [],
   pollTimer: null,
   hadActiveScans: false,
+  activeMenuTrigger: null,
 };
+
+const KEBAB_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>`;
+
+function getActionPopover() {
+  let pop = document.getElementById("action-popover");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "action-popover";
+    pop.className = "action-popover";
+    pop.setAttribute("role", "menu");
+    document.body.appendChild(pop);
+  }
+  return pop;
+}
+
+function closeActionPopover() {
+  const pop = document.getElementById("action-popover");
+  if (pop) {
+    pop.classList.remove("open");
+    pop.innerHTML = "";
+  }
+  if (state.activeMenuTrigger) {
+    state.activeMenuTrigger.setAttribute("aria-expanded", "false");
+    state.activeMenuTrigger = null;
+  }
+}
+
+function toggleRowMenu(event, kind, id) {
+  event.stopPropagation();
+  const trigger = event.currentTarget;
+  if (state.activeMenuTrigger === trigger) {
+    closeActionPopover();
+    return;
+  }
+  closeActionPopover();
+
+  let item = null;
+  let displayName = `#${id}`;
+  if (kind === "scan" || kind === "report") {
+    item = state.scans.find((s) => s.id === id);
+    displayName = item ? `Scan #${item.id} (${item.name})` : `Scan #${id}`;
+  } else if (kind === "asset") {
+    item = state.assets.find((a) => a.id === id);
+    displayName = item ? item.ip_address : `Asset #${id}`;
+  } else if (kind === "finding") {
+    item = state.findings.find((f) => f.id === id);
+    displayName = item ? `${item.cve_id} (${item.ip_address}:${item.port})` : `Finding #${id}`;
+  }
+  if (!item) return;
+
+  const isArchived = Boolean(item.is_archived);
+  const pop = getActionPopover();
+  pop.innerHTML = "";
+
+  const archiveBtn = document.createElement("button");
+  archiveBtn.type = "button";
+  archiveBtn.className = "action-item";
+  archiveBtn.textContent = isArchived ? "Unarchive" : "Archive";
+  archiveBtn.addEventListener("click", () => {
+    closeActionPopover();
+    toggleArchiveItem(kind === "report" ? "scan" : kind, id, displayName, isArchived);
+  });
+  pop.appendChild(archiveBtn);
+
+  const divider = document.createElement("div");
+  divider.className = "action-divider";
+  pop.appendChild(divider);
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "action-item danger";
+  delBtn.textContent = "Delete permanently";
+  delBtn.addEventListener("click", () => {
+    closeActionPopover();
+    deleteItemByKind(kind === "report" ? "scan" : kind, id, displayName);
+  });
+  pop.appendChild(delBtn);
+
+  pop.classList.add("open");
+  trigger.setAttribute("aria-expanded", "true");
+  state.activeMenuTrigger = trigger;
+
+  const rect = trigger.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const left = Math.max(12, Math.min(rect.right - popRect.width, window.innerWidth - popRect.width - 12));
+  const fitsBelow = rect.bottom + 6 + popRect.height <= window.innerHeight - 12;
+  const top = fitsBelow ? rect.bottom + 6 : Math.max(12, rect.top - popRect.height - 6);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function syncFindingTabsUi() {
+  document.querySelectorAll("[data-finding-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.findingTab === state.findingTab);
+  });
+  const chip = document.getElementById("finding-tier-chip");
+  if (chip) {
+    if (state.findingTier) {
+      chip.textContent = `Tier: ${state.findingTier} ×`;
+      chip.style.display = "inline-flex";
+    } else {
+      chip.style.display = "none";
+    }
+  }
+}
 
 function showToast(msg, isError = false) {
   const el = document.getElementById("global-toast");
@@ -46,20 +154,25 @@ function renderReportsTable() {
   const repEl = document.getElementById("reports-table-body");
   if (!repEl) return;
   const includeHist = document.getElementById("report-include-history")?.checked ? "true" : "false";
-  const done = state.scans.filter((s) => s.status === "completed");
+  const showArchived = Boolean(document.getElementById("reports-show-archived")?.checked);
+  const done = state.scans.filter(
+    (s) => s.status === "completed" && (showArchived || !s.is_archived)
+  );
   repEl.innerHTML = done.length
     ? done
         .map(
-          (s) => `<tr>
+          (s) => `<tr class="${s.is_archived ? "row-archived" : ""}">
             <td class="mono">#${s.id}</td>
-            <td>${escapeHtml(s.name)}</td>
+            <td>${escapeHtml(s.name)} ${s.is_archived ? `<span class="badge badge-ARCHIVED">ARCHIVED</span>` : ""}</td>
             <td class="tabular">${escapeHtml(formatDateTime(s.started_at))}</td>
             <td class="mono">${escapeHtml(s.target_spec)}</td>
             <td>
-              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=html&include_history=${includeHist}" target="_blank">Preview HTML</a>
-              <a class="btn btn-sm btn-primary" href="/api/v1/reports/${s.id}?format=pdf&include_history=${includeHist}" target="_blank">Download PDF</a>
-              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=json&include_history=${includeHist}" target="_blank">JSON</a>
-              <button class="btn btn-sm btn-danger" onclick="deleteScan(${s.id}, '${escapeHtml(s.name)}')">Delete</button>
+              <div class="action-cell">
+                <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=html&include_history=${includeHist}" target="_blank">Preview HTML</a>
+                <a class="btn btn-sm btn-primary" href="/api/v1/reports/${s.id}?format=pdf&include_history=${includeHist}" target="_blank">Download PDF</a>
+                <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=json&include_history=${includeHist}" target="_blank">JSON</a>
+                <button type="button" class="kebab-btn" aria-label="More report actions" aria-expanded="false" onclick="toggleRowMenu(event, 'report', ${s.id})">${KEBAB_ICON_SVG}</button>
+              </div>
             </td>
           </tr>`
         )
@@ -82,6 +195,7 @@ async function apiJson(url, options = {}) {
 }
 
 function switchView(viewId) {
+  closeActionPopover();
   state.activeView = viewId;
   document.querySelectorAll(".view-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `view-${viewId}`);
@@ -93,9 +207,35 @@ function switchView(viewId) {
   if (viewId === "overview") loadOverview();
   if (viewId === "new-scan" || viewId === "scan-history") loadScans();
   if (viewId === "assets") loadAssets();
-  if (viewId === "findings") loadFindings();
+  if (viewId === "findings") {
+    syncFindingTabsUi();
+    loadFindings();
+  }
   if (viewId === "reports") loadScans();
   if (viewId === "feeds") loadFeedStatus();
+}
+
+function drillDownBreakdown(label) {
+  if (state.breakdownTab === "by_severity") {
+    state.findingTab = "ALL";
+    state.findingTier = label;
+    syncFindingTabsUi();
+    switchView("findings");
+    return;
+  }
+  if (state.breakdownTab === "by_os") {
+    document.getElementById("global-search").value = label === "Unknown" ? "" : label;
+    switchView("assets");
+    return;
+  }
+  if (state.breakdownTab === "by_lifecycle") {
+    state.findingTier = null;
+    if (label === "NEW") state.findingTab = "NEW";
+    else if (label === "REMEDIATED") state.findingTab = "REMEDIATED";
+    else state.findingTab = "ALL";
+    syncFindingTabsUi();
+    switchView("findings");
+  }
 }
 
 function renderBreakdownDonut() {
@@ -124,24 +264,139 @@ function renderBreakdownDonut() {
   entries.forEach(([label, count], idx) => {
     const frac = count / total;
     const dash = frac * circ;
+    const pct = Math.round(frac * 100);
     const color = colors[idx % colors.length];
-    circles += `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="14"
+    circles += `<circle class="donut-slice" data-slice-idx="${idx}" data-slice-label="${escapeHtml(label)}"
+      cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="14"
       stroke-dasharray="${dash} ${circ - dash}" stroke-dashoffset="${-offset}"
       transform="rotate(-90 60 60)"></circle>`;
     offset += dash;
-    legendHtml += `<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+    legendHtml += `<div class="legend-row-interactive" role="button" tabindex="0" data-slice-idx="${idx}" data-slice-label="${escapeHtml(label)}" title="Click to drill down into ${escapeHtml(label)}">
       <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px;"></span>${escapeHtml(label)}</span>
-      <strong class="tabular">${count}</strong>
+      <strong class="tabular">${count} <span class="kpi-sub">(${pct}%)</span></strong>
     </div>`;
   });
 
   svgEl.innerHTML = `${circles}
-    <text x="60" y="57" text-anchor="middle" fill="#f1f5f9" font-size="16" font-weight="700">${total}</text>
-    <text x="60" y="72" text-anchor="middle" fill="#94a3b8" font-size="9">TOTAL</text>`;
+    <text id="donut-center-val" x="60" y="57" text-anchor="middle" fill="#f1f5f9" font-size="16" font-weight="700">${total}</text>
+    <text id="donut-center-label" x="60" y="72" text-anchor="middle" fill="#94a3b8" font-size="9">TOTAL</text>`;
   legendEl.innerHTML = legendHtml;
+
+  const setHighlight = (idx) => {
+    svgEl.querySelectorAll(".donut-slice").forEach((el) => {
+      const match = Number(el.dataset.sliceIdx) === idx;
+      el.classList.toggle("highlighted", match);
+      el.style.opacity = idx === null || match ? "1" : "0.35";
+    });
+    legendEl.querySelectorAll(".legend-row-interactive").forEach((el) => {
+      el.classList.toggle("highlighted", Number(el.dataset.sliceIdx) === idx);
+    });
+    const valEl = document.getElementById("donut-center-val");
+    const lblEl = document.getElementById("donut-center-label");
+    if (!valEl || !lblEl) return;
+    if (idx === null) {
+      valEl.textContent = String(total);
+      lblEl.textContent = "TOTAL";
+    } else {
+      const [lbl, cnt] = entries[idx];
+      const pct = Math.round((cnt / total) * 100);
+      valEl.textContent = String(cnt);
+      lblEl.textContent = `${lbl.slice(0, 10).toUpperCase()} · ${pct}%`;
+    }
+  };
+
+  svgEl.querySelectorAll(".donut-slice").forEach((el) => {
+    const idx = Number(el.dataset.sliceIdx);
+    const lbl = el.dataset.sliceLabel;
+    el.addEventListener("mouseenter", () => setHighlight(idx));
+    el.addEventListener("mouseleave", () => setHighlight(null));
+    el.addEventListener("click", () => drillDownBreakdown(lbl));
+  });
+
+  legendEl.querySelectorAll(".legend-row-interactive").forEach((el) => {
+    const idx = Number(el.dataset.sliceIdx);
+    const lbl = el.dataset.sliceLabel;
+    el.addEventListener("mouseenter", () => setHighlight(idx));
+    el.addEventListener("mouseleave", () => setHighlight(null));
+    el.addEventListener("click", () => drillDownBreakdown(lbl));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        drillDownBreakdown(lbl);
+      }
+    });
+  });
 }
 
-function renderBarList(containerId, items, labelKey, countKey) {
+async function inspectPortTelemetry(portStr) {
+  try {
+    const findings = await apiJson("/api/v1/findings?limit=500");
+    const matching = findings.filter((f) => `${f.port}/${f.protocol}` === portStr);
+    const rowsHtml = matching.length
+      ? matching
+          .map(
+            (f) => `<tr>
+              <td class="mono">${escapeHtml(f.ip_address)}</td>
+              <td class="mono"><strong>${escapeHtml(f.cve_id)}</strong></td>
+              <td>${escapeHtml(f.service_name || "-")}</td>
+              <td><span class="badge badge-${escapeHtml(f.risk_tier)}">${escapeHtml(f.risk_tier)}</span></td>
+              <td class="tabular">${f.composite_risk_score.toFixed(1)}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="kpi-sub">Open port ${escapeHtml(portStr)} has no correlated CVEs yet. Inspect Attack Surface hosts for service banners.</td></tr>`;
+
+    openModal(
+      `Port Telemetry Drill-Down: ${portStr}`,
+      `<p class="page-subtitle">Active correlated vulnerabilities exposing <span class="mono">${escapeHtml(portStr)}</span> across discovered hosts.</p>
+      <table class="data-table"><thead><tr><th>Host IP</th><th>CVE ID</th><th>Service</th><th>Tier</th><th>Risk Score</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" onclick="closeModal();switchView('assets');">Open Attack Surface</button>
+      </div>`
+    );
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function inspectHeadlineCve(cveId) {
+  try {
+    const rows = await apiJson(`/api/v1/findings?search=${encodeURIComponent(cveId)}&limit=100`);
+    const matches = rows.filter((f) => f.cve_id === cveId);
+    if (!matches.length) {
+      showToast(`No active finding records found for ${cveId}.`, true);
+      return;
+    }
+    const primary = matches[0];
+    const hostRows = matches
+      .map(
+        (f) => `<tr>
+          <td class="mono">${escapeHtml(f.ip_address)}:${f.port}/${escapeHtml(f.protocol)}</td>
+          <td>${escapeHtml(f.service_name || "-")}</td>
+          <td><span class="badge badge-${escapeHtml(f.lifecycle_status)}">${escapeHtml(f.lifecycle_status)}</span></td>
+          <td class="tabular">${f.composite_risk_score.toFixed(1)}</td>
+        </tr>`
+      )
+      .join("");
+
+    openModal(
+      `${cveId} — Watchlist Intelligence`,
+      `<p><span class="badge badge-${escapeHtml(primary.risk_tier)}">${escapeHtml(primary.risk_tier)}</span> ${primary.is_kev ? `<span class="badge badge-KEV">CISA KEV</span>` : ""}
+        Score: <strong>${primary.composite_risk_score.toFixed(1)}/100</strong> · CVSS: ${primary.cvss_v3_score ?? "N/A"} · EPSS: ${primary.epss_score != null ? (primary.epss_score * 100).toFixed(2) + "%" : "N/A"}</p>
+      <p>${escapeHtml(primary.description || "No description cached.")}</p>
+      <div class="card" style="margin:10px 0;"><div class="card-title">Remediation Guidance</div><div>${escapeHtml(primary.remediation_note)}</div></div>
+      <div class="card-title">Affected Endpoints (${matches.length})</div>
+      <table class="data-table"><thead><tr><th>Host : Port</th><th>Service</th><th>Lifecycle</th><th>Score</th></tr></thead><tbody>${hostRows}</tbody></table>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+        <button type="button" class="btn btn-sm btn-primary" onclick="closeModal();document.getElementById('global-search').value='${escapeHtml(cveId)}';state.findingTab='ALL';state.findingTier=null;syncFindingTabsUi();switchView('findings');">Filter in Vulnerabilities</button>
+      </div>`
+    );
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderBarList(containerId, items, labelKey, countKey, barKind = "") {
   const el = document.getElementById(containerId);
   if (!items || !items.length) {
     el.innerHTML = `<div class="kpi-sub">No telemetry recorded yet.</div>`;
@@ -151,13 +406,38 @@ function renderBarList(containerId, items, labelKey, countKey) {
   el.innerHTML = items
     .map((item) => {
       const pct = Math.round((item[countKey] / maxVal) * 100);
-      return `<div class="bar-row">
-        <span class="mono" title="${escapeHtml(item[labelKey])}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item[labelKey])}</span>
+      const valStr = escapeHtml(item[labelKey]);
+      return `<div class="bar-row ${barKind ? "bar-row-interactive" : ""}" ${barKind ? `role="button" tabindex="0" data-bar-kind="${barKind}" data-bar-value="${valStr}" title="Click to drill down into ${valStr}"` : ""}>
+        <span class="mono" title="${valStr}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${valStr}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
         <strong class="tabular" style="text-align:right">${item[countKey]}</strong>
       </div>`;
     })
     .join("");
+
+  if (barKind) {
+    el.querySelectorAll(".bar-row-interactive").forEach((row) => {
+      const handler = () => {
+        const val = row.dataset.barValue;
+        if (barKind === "port") {
+          inspectPortTelemetry(val);
+        } else if (barKind === "service") {
+          document.getElementById("global-search").value = val;
+          state.findingTab = "ALL";
+          state.findingTier = null;
+          syncFindingTabsUi();
+          switchView("findings");
+        }
+      };
+      row.addEventListener("click", handler);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handler();
+        }
+      });
+    });
+  }
 }
 
 async function loadHealth() {
@@ -176,13 +456,27 @@ async function loadHealth() {
 
 async function loadOverview() {
   try {
-    const d = await apiJson("/api/v1/dashboard/summary");
+    const query = state.overviewScanId
+      ? `?scan_id=${encodeURIComponent(state.overviewScanId)}`
+      : "";
+    const d = await apiJson(`/api/v1/dashboard/summary${query}`);
     state.dashboard = d;
     const k = d.kpis;
     document.getElementById("kpi-hosts").textContent = k.hosts_up;
     document.getElementById("kpi-ports").textContent = k.open_ports;
     document.getElementById("kpi-findings").textContent = k.active_findings;
     document.getElementById("kpi-remediated").textContent = k.remediated_findings;
+
+    const scopeEl = document.getElementById("kpi-hosts-scope");
+    if (scopeEl) {
+      scopeEl.textContent = d.latest_scan ? `Scan #${d.latest_scan.id}` : "No Scan";
+    }
+    const exportBtn = document.getElementById("overview-export-pdf");
+    if (exportBtn) {
+      const targetId = state.overviewScanId || (d.latest_scan ? d.latest_scan.id : "latest");
+      exportBtn.href = `/api/v1/reports/${targetId}?format=pdf&include_history=false`;
+      exportBtn.textContent = state.overviewScanId ? `Export Scan #${state.overviewScanId} PDF` : "Export Latest PDF";
+    }
 
     document.getElementById("kpi-ports-delta").textContent =
       k.new_ports_delta ? `+${k.new_ports_delta} new` : `${k.closed_ports_delta} closed`;
@@ -195,8 +489,8 @@ async function loadOverview() {
     document.getElementById("funnel-crit").textContent = d.funnel.critical_or_kev;
 
     renderBreakdownDonut();
-    renderBarList("ports-telemetry", d.telemetry.top_ports, "port", "count");
-    renderBarList("services-telemetry", d.telemetry.top_services, "service", "count");
+    renderBarList("ports-telemetry", d.telemetry.top_ports, "port", "count", "port");
+    renderBarList("services-telemetry", d.telemetry.top_services, "service", "count", "service");
 
     const headEl = document.getElementById("headline-cves");
     if (!d.headline_cves.length) {
@@ -204,7 +498,7 @@ async function loadOverview() {
     } else {
       headEl.innerHTML = d.headline_cves
         .map(
-          (c) => `<div class="card headline-card">
+          (c) => `<div class="card headline-card headline-card-interactive" role="button" tabindex="0" title="Click to inspect ${escapeHtml(c.cve_id)} endpoints & remediation" onclick="inspectHeadlineCve('${escapeHtml(c.cve_id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();inspectHeadlineCve('${escapeHtml(c.cve_id)}');}">
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                 <span class="headline-cve mono">${escapeHtml(c.cve_id)}</span>
@@ -226,19 +520,40 @@ async function loadOverview() {
 
 async function loadScans() {
   try {
-    const scans = await apiJson("/api/v1/scans");
+    const showHistArchived = Boolean(document.getElementById("history-show-archived")?.checked);
+    const showRepArchived = Boolean(document.getElementById("reports-show-archived")?.checked);
+    const includeArchived =
+      state.activeView === "reports"
+        ? showRepArchived
+        : state.activeView === "scan-history"
+          ? showHistArchived
+          : showHistArchived || showRepArchived;
+
+    const scans = await apiJson(`/api/v1/scans?include_archived=${includeArchived ? "true" : "false"}`);
     state.scans = scans;
 
+    const activeCompleted = scans.filter((s) => s.status === "completed" && !s.is_archived);
     const baselineSelects = [
       document.getElementById("live-baseline-select"),
       document.getElementById("upload-baseline-select"),
     ];
     baselineSelects.forEach((sel) => {
       if (!sel) return;
-      const completed = scans.filter((s) => s.status === "completed");
       sel.innerHTML = `<option value="">Auto (Latest Completed Scan)</option>` +
-        completed.map((s) => `<option value="${s.id}">#${s.id} - ${escapeHtml(s.name)}</option>`).join("");
+        activeCompleted.map((s) => `<option value="${s.id}">#${s.id} - ${escapeHtml(s.name)}</option>`).join("");
     });
+
+    const overviewSelect = document.getElementById("overview-scan-select");
+    if (overviewSelect) {
+      const prev = state.overviewScanId;
+      overviewSelect.innerHTML = `<option value="">Latest Active Scan</option>` +
+        activeCompleted
+          .map((s) => `<option value="${s.id}">#${s.id} — ${escapeHtml(s.name)} (${escapeHtml(s.target_spec)})</option>`)
+          .join("");
+      const stillExists = activeCompleted.some((s) => String(s.id) === String(prev));
+      state.overviewScanId = stillExists ? String(prev) : "";
+      overviewSelect.value = state.overviewScanId;
+    }
 
     const activeScans = scans.filter(
       (s) => s.status === "pending" || s.status === "running"
@@ -290,9 +605,12 @@ async function loadScans() {
           const completedSub = s.completed_at
             ? `Done: ${formatDateTime(s.completed_at)}`
             : "In progress";
-          return `<tr>
+          return `<tr class="${s.is_archived ? "row-archived" : ""}">
             <td class="mono">#${s.id}</td>
-            <td><strong>${escapeHtml(s.name)}</strong><br/><span class="kpi-sub mono">${escapeHtml(s.target_spec)}</span></td>
+            <td>
+              <strong>${escapeHtml(s.name)}</strong> ${s.is_archived ? `<span class="badge badge-ARCHIVED">ARCHIVED</span>` : ""}
+              <br/><span class="kpi-sub mono">${escapeHtml(s.target_spec)}</span>
+            </td>
             <td class="tabular">${escapeHtml(startedText)}<br/><span class="kpi-sub">${escapeHtml(completedSub)}</span></td>
             <td>${escapeHtml(s.source_type)} · ${escapeHtml(s.profile)}</td>
             <td>
@@ -303,9 +621,11 @@ async function loadScans() {
             <td class="tabular">${sum.hosts_up ?? "-"} hosts / ${sum.open_ports ?? "-"} ports</td>
             <td class="tabular">${sum.deduplicated_findings ?? "-"} CVEs (${sum.remediated_findings ?? 0} remediated)</td>
             <td>
-              ${s.status === "completed" ? `<button class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
-              <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
-              ${s.status !== "running" ? `<button class="btn btn-sm btn-danger" onclick="deleteScan(${s.id}, '${escapeHtml(s.name)}')">Delete</button>` : ""}
+              <div class="action-cell">
+                ${s.status === "completed" ? `<button type="button" class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
+                <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
+                ${!isRunning ? `<button type="button" class="kebab-btn" aria-label="More scan actions" aria-expanded="false" onclick="toggleRowMenu(event, 'scan', ${s.id})">${KEBAB_ICON_SVG}</button>` : ""}
+              </div>
             </td>
           </tr>`;
         })
@@ -320,9 +640,14 @@ async function loadScans() {
 
 async function loadAssets() {
   try {
+    const params = new URLSearchParams();
     const q = document.getElementById("global-search").value.trim();
-    const url = q ? `/api/v1/assets?search=${encodeURIComponent(q)}` : "/api/v1/assets";
-    const assets = await apiJson(url);
+    if (q) params.set("search", q);
+    if (document.getElementById("assets-show-archived")?.checked) {
+      params.set("include_archived", "true");
+    }
+    const qs = params.toString();
+    const assets = await apiJson(qs ? `/api/v1/assets?${qs}` : "/api/v1/assets");
     state.assets = assets;
 
     const tbody = document.getElementById("assets-table-body");
@@ -334,8 +659,8 @@ async function loadAssets() {
     tbody.innerHTML = assets
       .map((a) => {
         const pct = Math.round((a.open_port_count / maxPorts) * 100);
-        return `<tr>
-          <td class="mono"><strong>${escapeHtml(a.ip_address)}</strong></td>
+        return `<tr class="${a.is_archived ? "row-archived" : ""}">
+          <td class="mono"><strong>${escapeHtml(a.ip_address)}</strong> ${a.is_archived ? `<span class="badge badge-ARCHIVED">ARCHIVED</span>` : ""}</td>
           <td>${escapeHtml(a.hostname || "-")}</td>
           <td>${escapeHtml(a.os_family || "Unknown")}</td>
           <td>
@@ -347,8 +672,10 @@ async function loadAssets() {
           <td class="tabular">${a.active_finding_count} (${a.kev_count} KEV)</td>
           <td class="tabular"><strong>${a.latest_risk_score.toFixed(1)}</strong> / 100</td>
           <td>
-            <button class="btn btn-sm" onclick="inspectAsset(${a.id})">Inspect</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteAsset(${a.id}, '${escapeHtml(a.ip_address)}')">Delete</button>
+            <div class="action-cell">
+              <button type="button" class="btn btn-sm" onclick="inspectAsset(${a.id})">Inspect</button>
+              <button type="button" class="kebab-btn" aria-label="More asset actions" aria-expanded="false" onclick="toggleRowMenu(event, 'asset', ${a.id})">${KEBAB_ICON_SVG}</button>
+            </div>
           </td>
         </tr>`;
       })
@@ -366,6 +693,10 @@ async function loadFindings() {
     if (state.findingTab === "NEW") params.set("lifecycle_status", "NEW");
     if (state.findingTab === "REMEDIATED") params.set("lifecycle_status", "REMEDIATED");
     if (state.findingTab === "KEV") params.set("kev_only", "true");
+    if (state.findingTier) params.set("risk_tier", state.findingTier);
+    if (document.getElementById("findings-show-archived")?.checked) {
+      params.set("include_archived", "true");
+    }
 
     const rows = await apiJson(`/api/v1/findings?${params.toString()}`);
     state.findings = rows;
@@ -377,16 +708,18 @@ async function loadFindings() {
     }
     tbody.innerHTML = rows
       .map(
-        (f) => `<tr>
+        (f) => `<tr class="${f.is_archived ? "row-archived" : ""}">
           <td><span class="badge badge-${escapeHtml(f.risk_tier)}">${escapeHtml(f.risk_tier)}</span> <strong class="tabular">${f.composite_risk_score.toFixed(1)}</strong></td>
-          <td class="mono"><strong>${escapeHtml(f.cve_id)}</strong> ${f.is_kev ? `<span class="badge badge-KEV">KEV</span>` : ""}</td>
+          <td class="mono"><strong>${escapeHtml(f.cve_id)}</strong> ${f.is_kev ? `<span class="badge badge-KEV">KEV</span>` : ""} ${f.is_archived ? `<span class="badge badge-ARCHIVED">ARCHIVED</span>` : ""}</td>
           <td class="mono">${escapeHtml(f.ip_address)}:${f.port}/${escapeHtml(f.protocol)}</td>
           <td>${escapeHtml(f.service_name || "-")}</td>
           <td>${(f.sources || []).map((s) => `<span class="badge badge-SRC">${escapeHtml(s)}</span>`).join("")}</td>
           <td><span class="badge badge-${escapeHtml(f.lifecycle_status)}">${escapeHtml(f.lifecycle_status)}</span></td>
           <td>
-            <button class="btn btn-sm" onclick="inspectFinding(${f.id})">Details</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteFinding(${f.id}, '${escapeHtml(f.cve_id)}')">Delete</button>
+            <div class="action-cell">
+              <button type="button" class="btn btn-sm" onclick="inspectFinding(${f.id})">Details</button>
+              <button type="button" class="kebab-btn" aria-label="More finding actions" aria-expanded="false" onclick="toggleRowMenu(event, 'finding', ${f.id})">${KEBAB_ICON_SVG}</button>
+            </div>
           </td>
         </tr>`
       )
@@ -487,42 +820,119 @@ async function inspectScanDelta(scanId) {
   }
 }
 
-async function deleteScan(scanId, scanName) {
-  if (!confirm(`Delete Scan #${scanId} (${scanName}) and its report data?`)) return;
+async function toggleArchiveItem(kind, id, displayName, currentlyArchived) {
+  const endpointMap = { scan: "scans", asset: "assets", finding: "findings" };
+  const resource = endpointMap[kind];
+  if (!resource) return;
+  const action = currentlyArchived ? "unarchive" : "archive";
   try {
-    await apiJson(`/api/v1/scans/${scanId}`, { method: "DELETE" });
-    showToast(`Deleted Scan #${scanId}.`);
+    await apiJson(`/api/v1/${resource}/${id}/${action}`, { method: "POST" });
+    showToast(`${currentlyArchived ? "Restored" : "Archived"} ${displayName}.`);
     await Promise.all([loadScans(), loadOverview(), loadAssets(), loadFindings()]);
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
-async function deleteAsset(assetId, ipAddress) {
-  if (!confirm(`Delete Asset ${ipAddress} and its attack-surface findings?`)) return;
+async function deleteItemByKind(kind, id, displayName) {
+  const promptMap = {
+    scan: `Permanently delete ${displayName} and its report data?`,
+    asset: `Permanently delete asset ${displayName} and its attack-surface findings?`,
+    finding: `Permanently delete finding ${displayName}?`,
+  };
+  const endpointMap = { scan: "scans", asset: "assets", finding: "findings" };
+  if (!confirm(promptMap[kind] || `Delete ${displayName}?`)) return;
   try {
-    await apiJson(`/api/v1/assets/${assetId}`, { method: "DELETE" });
-    showToast(`Removed asset ${ipAddress} from inventory.`);
-    await Promise.all([loadAssets(), loadOverview(), loadFindings()]);
-  } catch (err) {
-    showToast(err.message, true);
-  }
-}
-
-async function deleteFinding(findingId, cveId) {
-  if (!confirm(`Delete finding ${cveId}?`)) return;
-  try {
-    await apiJson(`/api/v1/findings/${findingId}`, { method: "DELETE" });
-    showToast(`Deleted finding ${cveId}.`);
-    await Promise.all([loadFindings(), loadOverview(), loadAssets()]);
+    await apiJson(`/api/v1/${endpointMap[kind]}/${id}`, { method: "DELETE" });
+    showToast(`Deleted ${displayName}.`);
+    await Promise.all([loadScans(), loadOverview(), loadAssets(), loadFindings()]);
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("click", (e) => {
+    const pop = document.getElementById("action-popover");
+    if (pop && pop.classList.contains("open") && !pop.contains(e.target) && !e.target.closest(".kebab-btn")) {
+      closeActionPopover();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeActionPopover();
+      closeModal();
+    }
+  });
+  window.addEventListener("resize", closeActionPopover);
+  window.addEventListener("scroll", closeActionPopover, true);
+
   document.querySelectorAll("[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  document.getElementById("overview-scan-select")?.addEventListener("change", (e) => {
+    state.overviewScanId = e.target.value;
+    loadOverview();
+  });
+
+  document.querySelectorAll("[data-kpi-action]").forEach((card) => {
+    const activate = () => {
+      const action = card.dataset.kpiAction;
+      if (action === "hosts" || action === "ports") {
+        switchView("assets");
+      } else if (action === "findings") {
+        state.findingTab = "ALL";
+        state.findingTier = null;
+        syncFindingTabsUi();
+        switchView("findings");
+      } else if (action === "remediated") {
+        state.findingTab = "REMEDIATED";
+        state.findingTier = null;
+        syncFindingTabsUi();
+        switchView("findings");
+      }
+    };
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activate();
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-funnel-action]").forEach((col) => {
+    const activate = () => {
+      const action = col.dataset.funnelAction;
+      if (action === "raw") {
+        switchView("assets");
+      } else if (action === "dedup") {
+        state.findingTab = "ALL";
+        state.findingTier = null;
+        syncFindingTabsUi();
+        switchView("findings");
+      } else if (action === "crit") {
+        const critCount = state.dashboard?.breakdowns?.by_severity?.CRITICAL || 0;
+        const kevCount = state.dashboard?.kpis?.kev_count || 0;
+        if (critCount === 0 && kevCount > 0) {
+          state.findingTab = "KEV";
+          state.findingTier = null;
+        } else {
+          state.findingTab = "ALL";
+          state.findingTier = "CRITICAL";
+        }
+        syncFindingTabsUi();
+        switchView("findings");
+      }
+    };
+    col.addEventListener("click", activate);
+    col.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activate();
+      }
+    });
   });
 
   document.querySelectorAll("[data-breakdown]").forEach((btn) => {
@@ -537,11 +947,21 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-finding-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.findingTab = btn.dataset.findingTab;
-      document.querySelectorAll("[data-finding-tab]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      syncFindingTabsUi();
       loadFindings();
     });
   });
+
+  document.getElementById("finding-tier-chip")?.addEventListener("click", () => {
+    state.findingTier = null;
+    syncFindingTabsUi();
+    loadFindings();
+  });
+
+  document.getElementById("history-show-archived")?.addEventListener("change", loadScans);
+  document.getElementById("reports-show-archived")?.addEventListener("change", loadScans);
+  document.getElementById("assets-show-archived")?.addEventListener("change", loadAssets);
+  document.getElementById("findings-show-archived")?.addEventListener("change", loadFindings);
 
   document.getElementById("global-search").addEventListener("input", () => {
     if (state.activeView === "assets") loadAssets();

@@ -30,9 +30,12 @@ def list_findings(
     kev_only: bool = Query(default=False),
     scan_id: int | None = Query(default=None),
     search: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
 ) -> list[dict[str, Any]]:
     """Query deduplicated vulnerability findings with filtering."""
     stmt = select(Finding).order_by(Finding.composite_risk_score.desc(), Finding.id.desc())
+    if not include_archived:
+        stmt = stmt.where(Finding.is_archived.is_(False))
     if risk_tier:
         stmt = stmt.where(Finding.risk_tier == risk_tier.upper())
     if lifecycle_status:
@@ -86,6 +89,7 @@ def list_findings(
                 "epss_score": vuln.epss_score if vuln else None,
                 "epss_percentile": vuln.epss_percentile if vuln else None,
                 "description": desc,
+                "is_archived": f.is_archived,
                 "first_seen_at": f.first_seen_at,
                 "last_seen_at": f.last_seen_at,
             }
@@ -97,17 +101,31 @@ def list_findings(
 @router.get("/dashboard/summary")
 def get_dashboard_summary(
     db: Annotated[Session, Depends(get_db)],
+    scan_id: int | None = Query(default=None),
 ) -> dict[str, Any]:
     """Return aggregated metrics, funnel counts, charts, and headline CVEs for the UI."""
-    latest_scan = db.scalar(
-        select(ScanJob)
-        .where(ScanJob.status == "completed")
-        .order_by(ScanJob.id.desc())
+    if scan_id is not None:
+        latest_scan = db.scalar(
+            select(ScanJob).where(
+                ScanJob.id == scan_id,
+                ScanJob.status == "completed",
+            )
+        )
+    else:
+        latest_scan = db.scalar(
+            select(ScanJob)
+            .where(ScanJob.status == "completed", ScanJob.is_archived.is_(False))
+            .order_by(ScanJob.id.desc())
+        )
+    total_scans = (
+        db.query(ScanJob).filter(ScanJob.is_archived.is_(False)).count()
     )
-    total_scans = db.query(ScanJob).count()
 
-    assets = db.scalars(select(Asset)).all()
-    all_findings = db.scalars(select(Finding)).all()
+    assets = db.scalars(select(Asset).where(Asset.is_archived.is_(False))).all()
+    all_findings_stmt = select(Finding).where(Finding.is_archived.is_(False))
+    if scan_id is not None:
+        all_findings_stmt = all_findings_stmt.where(Finding.latest_scan_id == scan_id)
+    all_findings = db.scalars(all_findings_stmt).all()
 
     active_statuses = {"NEW", "PERSISTENT", "REOPENED"}
     active_findings = [f for f in all_findings if f.lifecycle_status in active_statuses]
@@ -257,6 +275,28 @@ def get_dashboard_summary(
         ),
         "latest_delta": latest_delta_row.diff_payload_json if latest_delta_row else None,
     }
+
+
+@router.post("/findings/{finding_id}/archive")
+def archive_finding(finding_id: int, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Archive a single vulnerability finding."""
+    finding = db.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail=f"Finding {finding_id} not found.")
+    finding.is_archived = True
+    db.commit()
+    return {"id": finding.id, "is_archived": True}
+
+
+@router.post("/findings/{finding_id}/unarchive")
+def unarchive_finding(finding_id: int, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """Restore an archived vulnerability finding."""
+    finding = db.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail=f"Finding {finding_id} not found.")
+    finding.is_archived = False
+    db.commit()
+    return {"id": finding.id, "is_archived": False}
 
 
 @router.delete("/findings/{finding_id}", status_code=204)

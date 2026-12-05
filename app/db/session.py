@@ -97,6 +97,7 @@ def _ensure_sqlite_scan_job_columns(engine: Engine) -> None:
         {
             "progress_percent": "INTEGER NOT NULL DEFAULT 0",
             "status_message": "VARCHAR(255)",
+            "is_archived": "BOOLEAN NOT NULL DEFAULT 0",
         },
     )
     _ensure_table_columns(
@@ -105,6 +106,14 @@ def _ensure_sqlite_scan_job_columns(engine: Engine) -> None:
         {
             "mac_vendor": "VARCHAR(255)",
             "device_type": "VARCHAR(128)",
+            "is_archived": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+    )
+    _ensure_table_columns(
+        engine,
+        "findings",
+        {
+            "is_archived": "BOOLEAN NOT NULL DEFAULT 0",
         },
     )
     _ensure_table_columns(

@@ -44,11 +44,14 @@ router = APIRouter(prefix="/scans", tags=["scans"])
 def list_scans(
     db: Annotated[Session, Depends(get_db)],
     limit: int = Query(default=50, ge=1, le=200),
+    include_archived: bool = Query(default=False),
 ) -> list[ScanJob]:
     """List scan jobs ordered from newest to oldest."""
-    return list(
-        db.scalars(select(ScanJob).order_by(ScanJob.id.desc()).limit(limit)).all()
-    )
+    stmt = select(ScanJob)
+    if not include_archived:
+        stmt = stmt.where(ScanJob.is_archived.is_(False))
+    stmt = stmt.order_by(ScanJob.id.desc()).limit(limit)
+    return list(db.scalars(stmt).all())
 
 
 @router.post("", response_model=ScanJobResponse, status_code=202)
@@ -280,6 +283,30 @@ def clear_all_scans(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
     db.query(ScanJob).delete()
     db.commit()
     return {"status": "cleared", "deleted_scans": deleted_scans}
+
+
+@router.post("/{scan_id}/archive", response_model=ScanJobResponse)
+def archive_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> ScanJob:
+    """Archive a scan job so it stays hidden from active history and reports."""
+    job = db.get(ScanJob, scan_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found.")
+    job.is_archived = True
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.post("/{scan_id}/unarchive", response_model=ScanJobResponse)
+def unarchive_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> ScanJob:
+    """Restore an archived scan job back to active history and reports."""
+    job = db.get(ScanJob, scan_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found.")
+    job.is_archived = False
+    db.commit()
+    db.refresh(job)
+    return job
 
 
 @router.delete("/{scan_id}", status_code=204)

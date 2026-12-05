@@ -60,6 +60,7 @@
 - **Phase 5 `pytest`:** `27 passed` (added `tests/test_api_and_reports.py` covering end-to-end upload, delta diff, KEV/remediated filters, Web GUI, HTML, JSON, and PDF export)
 - **Phase 6 `pytest`:** `29 passed` (added `tests/test_launcher.py` + live Uvicorn HTTP smoke test on `/api/v1/health`, `/dashboard`, `/static/*`, `/scans/upload`, and `/reports/latest?format=pdf`)
 - **Live Progress, Report, Open-Target & Delete Upgrade `pytest`:** `31 passed` (added unrestricted IP/subnet mode, streaming Nmap `--stats-every 2s`, scan date/time, `include_history` PDF toggle, active host OS/device/vendor details, and delete/clear actions for scans, reports, assets, and findings)
+- **Archive Kebab Menus & Interactive Overview Upgrade `pytest`:** `32 passed` (replaced inline row Delete buttons with `⋯` menus containing Archive/Unarchive + Delete across Scans, Reports, Assets, and Findings; added scan filter selector, clickable KPIs/Funnel/Telemetry bars/Watchlist modals, and interactive Breakdown Donut)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap

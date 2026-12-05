@@ -191,6 +191,92 @@ def test_end_to_end_upload_correlation_delta_dashboard_and_pdf(
     db_session._session_factory = None
 
 
+def test_archive_unarchive_and_interactive_dashboard_scan_filter(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fixtures_dir = Path(__file__).parent / "fixtures"
+    xml_v1 = (fixtures_dir / "lab_scan_v1.xml").read_bytes()
+    xml_v2 = (fixtures_dir / "lab_scan_v2.xml").read_bytes()
+
+    with _make_isolated_client(tmp_path, monkeypatch) as client:
+        assert client.post("/api/v1/feeds/seed-demo").status_code == 200
+
+        s1 = client.post(
+            "/api/v1/scans/upload",
+            data={"name": "Baseline V1", "allow_remote_intel": "false"},
+            files={"file": ("lab_scan_v1.xml", xml_v1, "application/xml")},
+        ).json()
+        s2 = client.post(
+            "/api/v1/scans/upload",
+            data={"name": "Followup V2", "allow_remote_intel": "false"},
+            files={"file": ("lab_scan_v2.xml", xml_v2, "application/xml")},
+        ).json()
+
+        # Overview scan selector returns stats scoped to the requested scan_id
+        sum_s1 = client.get(f"/api/v1/dashboard/summary?scan_id={s1['id']}")
+        assert sum_s1.status_code == 200
+        assert sum_s1.json()["latest_scan"]["id"] == s1["id"]
+        assert sum_s1.json()["kpis"]["open_ports"] == 6
+
+        # Archive s2 -> default list hides s2 and overview falls back to active s1
+        arch_s2 = client.post(f"/api/v1/scans/{s2['id']}/archive")
+        assert arch_s2.status_code == 200
+        assert arch_s2.json()["is_archived"] is True
+
+        active_scans = client.get("/api/v1/scans").json()
+        assert [s["id"] for s in active_scans] == [s1["id"]]
+
+        all_scans = client.get("/api/v1/scans?include_archived=true").json()
+        assert len(all_scans) == 2
+
+        summary_after_arch = client.get("/api/v1/dashboard/summary").json()
+        assert summary_after_arch["latest_scan"]["id"] == s1["id"]
+
+        # Unarchive s2 restores it to default list
+        unarch_s2 = client.post(f"/api/v1/scans/{s2['id']}/unarchive")
+        assert unarch_s2.status_code == 200
+        assert unarch_s2.json()["is_archived"] is False
+        assert len(client.get("/api/v1/scans").json()) == 2
+
+        # Archive & unarchive asset
+        assets = client.get("/api/v1/assets").json()
+        target_asset = assets[0]
+        assert client.post(f"/api/v1/assets/{target_asset['id']}/archive").status_code == 200
+        assert len(client.get("/api/v1/assets").json()) == len(assets) - 1
+        assert len(client.get("/api/v1/assets?include_archived=true").json()) == len(assets)
+        assert client.post(f"/api/v1/assets/{target_asset['id']}/unarchive").status_code == 200
+        assert len(client.get("/api/v1/assets").json()) == len(assets)
+
+        # Archive & unarchive finding
+        findings = client.get("/api/v1/findings").json()
+        target_finding = findings[0]
+        assert client.post(f"/api/v1/findings/{target_finding['id']}/archive").status_code == 200
+        assert len(client.get("/api/v1/findings").json()) == len(findings) - 1
+        assert (
+            len(client.get("/api/v1/findings?include_archived=true").json())
+            == len(findings)
+        )
+        assert (
+            client.post(f"/api/v1/findings/{target_finding['id']}/unarchive").status_code
+            == 200
+        )
+
+        # Dashboard HTML contains interactive overview & Show Archived controls
+        ui_html = client.get("/dashboard").text
+        assert "overview-scan-select" in ui_html
+        assert "history-show-archived" in ui_html
+        assert "assets-show-archived" in ui_html
+        assert "findings-show-archived" in ui_html
+        assert "reports-show-archived" in ui_html
+        assert "finding-tier-chip" in ui_html
+
+    if db_session._engine is not None:
+        db_session._engine.dispose()
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None
+
+
 def test_stale_scan_recovery_and_progress_fields(tmp_path: Path, monkeypatch) -> None:
     from app.db.models import ScanJob
 

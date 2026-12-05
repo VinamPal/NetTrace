@@ -40,6 +40,7 @@ class ScanJob(Base):
     status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
     progress_percent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status_message: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -65,6 +66,7 @@ class Asset(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     latest_risk_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
 
     snapshots: Mapped[list["HostSnapshot"]] = relationship(
         back_populates="asset", cascade="all, delete-orphan"
@@ -191,6 +193,7 @@ class Finding(Base):
         String(24), default="NEW", index=True, nullable=False
     )
     remediation_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
