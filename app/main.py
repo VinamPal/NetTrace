@@ -87,14 +87,22 @@ def create_app() -> FastAPI:
     @application.get("/dashboard", response_class=HTMLResponse, tags=["ui"])
     def dashboard_ui(request: Request) -> HTMLResponse:
         """Serve the Nessus-style Dark SOC Web GUI."""
-        return templates.TemplateResponse(request, "index.html")
+        return templates.TemplateResponse(
+            request,
+            "index.html",
+            {"static_version": _static_version(settings.app_version)},
+        )
 
     @application.get("/", tags=["root"])
     def root(request: Request) -> Any:
         """Serve the Web GUI to browsers and API metadata to JSON clients."""
         accept = request.headers.get("accept", "")
         if "text/html" in accept:
-            return templates.TemplateResponse(request, "index.html")
+            return templates.TemplateResponse(
+                request,
+                "index.html",
+                {"static_version": _static_version(settings.app_version)},
+            )
         return {
             "application": settings.app_name,
             "version": settings.app_version,
@@ -104,6 +112,17 @@ def create_app() -> FastAPI:
         }
 
     return application
+
+
+def _static_version(fallback: str) -> str:
+    """Return a cache-busting version string derived from static asset mtimes."""
+    static_dir = WEB_DIR / "static"
+    mtimes: list[int] = []
+    for name in ("styles.css", "app.js"):
+        candidate = static_dir / name
+        if candidate.is_file():
+            mtimes.append(int(candidate.stat().st_mtime))
+    return str(max(mtimes)) if mtimes else fallback
 
 
 app = create_app()

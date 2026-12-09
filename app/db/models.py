@@ -45,6 +45,7 @@ class ScanJob(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     summary_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    checkpoint_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     host_snapshots: Mapped[list["HostSnapshot"]] = relationship(
         back_populates="scan_job", cascade="all, delete-orphan"

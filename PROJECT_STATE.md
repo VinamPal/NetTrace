@@ -63,6 +63,7 @@
 - **Archive Kebab Menus & Interactive Overview Upgrade `pytest`:** `32 passed` (replaced inline row Delete buttons with `⋯` menus containing Archive/Unarchive + Delete across Scans, Reports, Assets, and Findings; added scan filter selector, clickable KPIs/Funnel/Telemetry bars/Watchlist modals, and interactive Breakdown Donut)
 - **License, Copyright & Funnel Boundary Fix `pytest`:** `32 passed` (added `LICENSE`, `pyproject.toml`/`README.md`/UI/report copyright notices for Vinam Pal, and removed negative-margin overlap on `.funnel-col-interactive` and `.bar-row-interactive`)
 - **Unlimited Scan Runtime & Stop Control Upgrade `pytest`:** `34 passed` (removed default 600s `scan_timeout_seconds` cap, added active scan cancellation/subprocess termination registry, `POST /api/v1/scans/{scan_id}/stop`, and Stop buttons in the active scan banner and History & Deltas rows)
+- **Stage-Phase Chaining, Resume & Stop Fix `pytest`:** `36 passed` (added persisted 4-stage checkpoint pipeline via `ScanJob.checkpoint_json`, `POST /api/v1/scans/{scan_id}/resume`, short-lived SQLite sessions + `busy_timeout=10000`, POSIX process-group killpg, mtime static cache-busting, and Resume UI action)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap

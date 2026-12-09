@@ -11,6 +11,7 @@ const state = {
   pollTimer: null,
   hadActiveScans: false,
   activeScanId: null,
+  scansPollSeq: 0,
   activeMenuTrigger: null,
 };
 
@@ -520,6 +521,7 @@ async function loadOverview() {
 }
 
 async function loadScans() {
+  const reqSeq = ++state.scansPollSeq;
   try {
     const showHistArchived = Boolean(document.getElementById("history-show-archived")?.checked);
     const showRepArchived = Boolean(document.getElementById("reports-show-archived")?.checked);
@@ -531,6 +533,7 @@ async function loadScans() {
           : showHistArchived || showRepArchived;
 
     const scans = await apiJson(`/api/v1/scans?include_archived=${includeArchived ? "true" : "false"}`);
+    if (reqSeq !== state.scansPollSeq) return;
     state.scans = scans;
 
     const activeCompleted = scans.filter((s) => s.status === "completed" && !s.is_archived);
@@ -572,6 +575,7 @@ async function loadScans() {
       if (stopBannerBtn) {
         stopBannerBtn.disabled = false;
         stopBannerBtn.textContent = "Stop Scan";
+        stopBannerBtn.dataset.scanId = String(active.id);
       }
       banner.style.display = "block";
       state.hadActiveScans = true;
@@ -644,8 +648,11 @@ async function loadScans() {
               <div class="action-cell">
                 ${s.status === "completed" ? `<button type="button" class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
                 <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
+                ${(s.status === "stopped" || s.status === "failed") && s.source_type === "live_nmap"
+                  ? `<button type="button" class="btn btn-sm btn-primary" onclick="resumeScan(${s.id})">Resume</button>`
+                  : ""}
                 ${isRunning
-                  ? `<button type="button" class="btn btn-sm btn-danger" onclick="stopScan(${s.id})">Stop</button>`
+                  ? `<button type="button" class="btn btn-sm btn-danger" onclick="stopScan(${s.id}, this)">Stop</button>`
                   : `<button type="button" class="kebab-btn" aria-label="More scan actions" aria-expanded="false" onclick="toggleRowMenu(event, 'scan', ${s.id})">${KEBAB_ICON_SVG}</button>`}
               </div>
             </td>
@@ -856,24 +863,52 @@ async function toggleArchiveItem(kind, id, displayName, currentlyArchived) {
   }
 }
 
-async function stopScan(scanId) {
+async function stopScan(scanId, rowBtn = null) {
+  if (!scanId) {
+    showToast("No active scan ID found to stop.", true);
+    return;
+  }
   const stopBtn = document.getElementById("stop-active-scan-btn");
-  if (stopBtn && state.activeScanId === scanId) {
+  if (stopBtn && String(state.activeScanId) === String(scanId)) {
     stopBtn.disabled = true;
     stopBtn.textContent = "Stopping...";
   }
+  if (rowBtn) {
+    rowBtn.disabled = true;
+    rowBtn.textContent = "Stopping...";
+  }
+  if (state.pollTimer) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+  state.scansPollSeq += 1;
   try {
     await apiJson(`/api/v1/scans/${scanId}/stop`, { method: "POST" });
-    if (state.pollTimer) clearTimeout(state.pollTimer);
     state.hadActiveScans = false;
-    showToast(`Stopped Scan #${scanId}.`);
+    state.activeScanId = null;
+    showToast(`Stopped Scan #${scanId}. You can Resume anytime from History & Deltas.`);
     await Promise.all([loadScans(), loadOverview()]);
   } catch (err) {
     if (stopBtn) {
       stopBtn.disabled = false;
       stopBtn.textContent = "Stop Scan";
     }
-    showToast(err.message, true);
+    if (rowBtn) {
+      rowBtn.disabled = false;
+      rowBtn.textContent = "Stop";
+    }
+    showToast(`Stop failed: ${err.message}`, true);
+  }
+}
+
+async function resumeScan(scanId) {
+  try {
+    await apiJson(`/api/v1/scans/${scanId}/resume`, { method: "POST" });
+    state.hadActiveScans = true;
+    showToast(`Resuming Scan #${scanId} from saved checkpoint.`);
+    await loadScans();
+  } catch (err) {
+    showToast(`Resume failed: ${err.message}`, true);
   }
 }
 
@@ -1087,8 +1122,19 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("modal-close-btn").addEventListener("click", closeModal);
-  document.getElementById("stop-active-scan-btn")?.addEventListener("click", () => {
-    if (state.activeScanId) stopScan(state.activeScanId);
+  document.getElementById("stop-active-scan-btn")?.addEventListener("click", (e) => {
+    const fallbackActive = state.scans.find(
+      (s) => s.status === "pending" || s.status === "running"
+    );
+    const scanId = Number(
+      e.currentTarget.dataset.scanId || state.activeScanId || (fallbackActive ? fallbackActive.id : 0)
+    );
+    if (scanId) {
+      stopScan(scanId);
+    } else {
+      showToast("No active scan found to stop.", true);
+      loadScans();
+    }
   });
   document.getElementById("report-include-history")?.addEventListener("change", renderReportsTable);
 

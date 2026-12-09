@@ -334,13 +334,16 @@ def test_stop_active_scan_endpoint_and_ui_control(tmp_path: Path, monkeypatch) -
     started = threading.Event()
     released = threading.Event()
 
-    def _fake_slow_scan(
-        scope,
+    def _fake_slow_stage(
+        target_tokens,
         profile="standard_service",
+        stage="discovery",
+        ports=None,
         settings=None,
         progress_callback=None,
         cancel_event=None,
         on_process_start=None,
+        pct_mapper=None,
     ):
         class _DummyProc:
             def terminate(self) -> None:
@@ -355,14 +358,15 @@ def test_stop_active_scan_endpoint_and_ui_control(tmp_path: Path, monkeypatch) -
         if on_process_start is not None:
             on_process_start(_DummyProc())
         if progress_callback is not None:
-            progress_callback(25, "Nmap Connect Scan: 25%")
+            pct = pct_mapper("Ping Scan", 50.0) if pct_mapper else 18
+            progress_callback(pct, "Nmap Ping Scan: 50%")
         started.set()
         released.wait(timeout=3.0)
         if cancel_event is not None and cancel_event.is_set():
             raise ScanCancelledError("Nmap scan was stopped by user.")
         raise AssertionError("Expected scan cancellation to stop slow scan")
 
-    monkeypatch.setattr(pipeline_mod, "run_nmap_scan", _fake_slow_scan)
+    monkeypatch.setattr(pipeline_mod, "run_nmap_stage", _fake_slow_stage)
 
     with _make_isolated_client(tmp_path, monkeypatch) as client:
         # Avoid spawning TestClient's BackgroundTask before we inspect running state:
@@ -392,14 +396,14 @@ def test_stop_active_scan_endpoint_and_ui_control(tmp_path: Path, monkeypatch) -
         stop_resp = client.post(f"/api/v1/scans/{scan_id}/stop")
         assert stop_resp.status_code == 200
         assert stop_resp.json()["status"] == "stopped"
-        assert stop_resp.json()["status_message"] == "Stopped by user"
+        assert "Stopped by user" in stop_resp.json()["status_message"]
 
         worker.join(timeout=3.0)
         assert not worker.is_alive()
 
         fetched = client.get(f"/api/v1/scans/{scan_id}").json()["scan"]
         assert fetched["status"] == "stopped"
-        assert fetched["progress_percent"] == 25
+        assert fetched["progress_percent"] >= 10
 
         # Stopped scan can now be deleted cleanly
         assert client.delete(f"/api/v1/scans/{scan_id}").status_code == 204
@@ -414,9 +418,192 @@ def test_stop_active_scan_endpoint_and_ui_control(tmp_path: Path, monkeypatch) -
         ).json()
         assert client.post(f"/api/v1/scans/{done_scan['id']}/stop").status_code == 409
 
-        # Dashboard HTML exposes global Stop Scan button
+        # Dashboard HTML exposes global Stop Scan button & cache-busted static assets
         ui_html = client.get("/dashboard").text
         assert "stop-active-scan-btn" in ui_html
+        assert "/static/app.js?v=" in ui_html
+        assert "/static/styles.css?v=" in ui_html
+        assert "resumeScan" in client.get("/static/app.js").text
+
+    if db_session._engine is not None:
+        db_session._engine.dispose()
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None
+
+
+def test_staged_chaining_stop_and_resume_workflow(tmp_path: Path, monkeypatch) -> None:
+    import threading
+
+    from app.core.exceptions import ScanCancelledError
+    from app.scanner.nmap_runner import NmapExecutionResult
+    from app.services import pipeline as pipeline_mod
+
+    monkeypatch.setattr(pipeline_mod, "STAGE_HOST_BATCH_SIZE", 1)
+
+    stage_calls: list[tuple[str, list[str], str | None]] = []
+    pause_on_batch2 = True
+    batch2_started = threading.Event()
+    batch2_released = threading.Event()
+
+    def _xml_wrap(body: str) -> bytes:
+        return (
+            '<?xml version="1.0"?><nmaprun scanner="nmap" version="7.94">'
+            f"{body}"
+            '<runstats><finished elapsed="1.5"/></runstats></nmaprun>'
+        ).encode()
+
+    def _fake_stage_runner(
+        target_tokens,
+        profile="quick_lab",
+        stage="discovery",
+        ports=None,
+        settings=None,
+        progress_callback=None,
+        cancel_event=None,
+        on_process_start=None,
+        pct_mapper=None,
+    ):
+        stage_calls.append((stage, list(target_tokens), ports))
+        if stage == "discovery":
+            xml_bytes = _xml_wrap(
+                '<host><status state="up"/><address addr="192.168.56.101" addrtype="ipv4"/>'
+                "</host>"
+                '<host><status state="up"/><address addr="192.168.56.102" addrtype="ipv4"/>'
+                "</host>"
+            )
+            return NmapExecutionResult(
+                command=["nmap"], xml_bytes=xml_bytes, stderr="", return_code=0
+            )
+
+        if stage == "port_scan":
+            ip = target_tokens[0]
+            if ip == "192.168.56.102" and pause_on_batch2:
+                class _Batch2Proc:
+                    def terminate(self) -> None:
+                        batch2_released.set()
+
+                    def kill(self) -> None:
+                        batch2_released.set()
+
+                    def poll(self):
+                        return 0 if batch2_released.is_set() else None
+
+                if on_process_start is not None:
+                    on_process_start(_Batch2Proc())
+                batch2_started.set()
+                batch2_released.wait(timeout=3.0)
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ScanCancelledError("Scan stopped by user.")
+
+            if ip == "192.168.56.101":
+                xml_bytes = _xml_wrap(
+                    '<host><status state="up"/><address addr="192.168.56.101" addrtype="ipv4"/>'
+                    "<ports>"
+                    '<port protocol="tcp" portid="21"><state state="open"/>'
+                    '<service name="ftp"/></port>'
+                    '<port protocol="tcp" portid="22"><state state="open"/>'
+                    '<service name="ssh"/></port>'
+                    "</ports></host>"
+                )
+            else:
+                xml_bytes = _xml_wrap(
+                    '<host><status state="up"/><address addr="192.168.56.102" addrtype="ipv4"/>'
+                    "<ports>"
+                    '<port protocol="tcp" portid="80"><state state="open"/>'
+                    '<service name="http"/></port>'
+                    "</ports></host>"
+                )
+            return NmapExecutionResult(
+                command=["nmap"], xml_bytes=xml_bytes, stderr="", return_code=0
+            )
+
+        if stage == "service_nse":
+            ip = target_tokens[0]
+            if ip == "192.168.56.101":
+                xml_bytes = _xml_wrap(
+                    '<host><status state="up"/><address addr="192.168.56.101" addrtype="ipv4"/>'
+                    "<ports>"
+                    '<port protocol="tcp" portid="21"><state state="open"/>'
+                    '<service name="ftp" product="vsftpd" version="2.3.4">'
+                    "<cpe>cpe:/a:vsftpd:vsftpd:2.3.4</cpe></service></port>"
+                    '<port protocol="tcp" portid="22"><state state="open"/>'
+                    '<service name="ssh" product="OpenSSH" version="4.7p1">'
+                    "<cpe>cpe:/a:openbsd:openssh:4.7p1</cpe></service></port>"
+                    "</ports></host>"
+                )
+            else:
+                xml_bytes = _xml_wrap(
+                    '<host><status state="up"/><address addr="192.168.56.102" addrtype="ipv4"/>'
+                    "<ports>"
+                    '<port protocol="tcp" portid="80"><state state="open"/>'
+                    '<service name="http" product="Apache httpd" version="2.2.8">'
+                    "<cpe>cpe:/a:apache:http_server:2.2.8</cpe></service></port>"
+                    "</ports></host>"
+                )
+            return NmapExecutionResult(
+                command=["nmap"], xml_bytes=xml_bytes, stderr="", return_code=0
+            )
+
+        raise AssertionError(f"Unexpected stage {stage}")
+
+    monkeypatch.setattr(pipeline_mod, "run_nmap_stage", _fake_stage_runner)
+
+    with _make_isolated_client(tmp_path, monkeypatch) as client:
+        assert client.post("/api/v1/feeds/seed-demo").status_code == 200
+
+        from app.db.models import ScanJob
+
+        with db_session.get_session_factory()() as db:
+            job = ScanJob(
+                name="Resumable Lab Sweep",
+                target_spec="192.168.56.101, 192.168.56.102",
+                profile="quick_lab",
+                status="pending",
+                checkpoint_json={"stage": "discovery", "allow_remote_intel": False},
+            )
+            db.add(job)
+            db.commit()
+            db.refresh(job)
+            scan_id = job.id
+
+        worker = threading.Thread(
+            target=pipeline_mod.execute_live_scan_job,
+            args=(scan_id, get_settings(), False, db_session.get_session_factory()),
+        )
+        worker.start()
+        assert batch2_started.wait(timeout=3.0)
+
+        # Stop while Stage 2 Batch 2 is running -> Batch 1 checkpoint is preserved.
+        assert client.post(f"/api/v1/scans/{scan_id}/stop").status_code == 200
+        worker.join(timeout=3.0)
+        assert not worker.is_alive()
+
+        with db_session.get_session_factory()() as db:
+            stopped_job = db.get(ScanJob, scan_id)
+            assert stopped_job is not None
+            assert stopped_job.status == "stopped"
+            cp = stopped_job.checkpoint_json or {}
+            assert cp["stage"] == "port_scan"
+            assert cp["port_scanned_hosts"] == ["192.168.56.101"]
+
+        # Resume scan from checkpoint: must skip Stage 1 and Batch 1 (192.168.56.101).
+        stage_calls.clear()
+        pause_on_batch2 = False
+        resume_resp = client.post(f"/api/v1/scans/{scan_id}/resume")
+        assert resume_resp.status_code == 202
+
+        completed = client.get(f"/api/v1/scans/{scan_id}").json()["scan"]
+        assert completed["status"] == "completed"
+        assert completed["summary_json"]["hosts_up"] == 2
+        assert completed["summary_json"]["open_ports"] == 3
+        assert completed["summary_json"]["deduplicated_findings"] >= 1
+
+        assert stage_calls == [
+            ("port_scan", ["192.168.56.102"], None),
+            ("service_nse", ["192.168.56.101"], "21,22"),
+            ("service_nse", ["192.168.56.102"], "80"),
+        ]
 
     if db_session._engine is not None:
         db_session._engine.dispose()

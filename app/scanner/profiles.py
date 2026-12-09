@@ -114,6 +114,14 @@ def get_profile_spec(profile: ScanProfileName | str) -> ScanProfileSpec:
     return DEFENSIVE_PROFILES[key]
 
 
+def _validate_policy_flags(flags: tuple[str, ...]) -> None:
+    """Reject any flag violating non-destructive defensive policy."""
+    for flag in flags:
+        lowered = flag.lower()
+        if any(bad in lowered for bad in _FORBIDDEN_SUBSTRINGS):
+            raise ScannerError(f"Profile flag '{flag}' violates defensive policy.")
+
+
 def build_nmap_command(
     nmap_executable: str,
     profile: ScanProfileName | str,
@@ -121,10 +129,7 @@ def build_nmap_command(
 ) -> list[str]:
     """Construct a safe, non-shell Nmap argument vector streaming XML to stdout."""
     spec = get_profile_spec(profile)
-    for flag in spec.flags:
-        lowered = flag.lower()
-        if any(bad in lowered for bad in _FORBIDDEN_SUBSTRINGS):
-            raise ScannerError(f"Profile flag '{flag}' violates defensive policy.")
+    _validate_policy_flags(spec.flags)
 
     if not scope.target_tokens:
         raise ScannerError("Cannot build Nmap command without validated target tokens.")
@@ -136,3 +141,79 @@ def build_nmap_command(
         "-",
         *scope.target_tokens,
     ]
+
+
+def build_stage_command(
+    nmap_executable: str,
+    profile: ScanProfileName | str,
+    target_tokens: list[str],
+    stage: str,
+    ports: str | None = None,
+) -> list[str]:
+    """Build a safe stage-specific Nmap command (discovery, port_scan, or service_nse)."""
+    spec = get_profile_spec(profile)
+    if not target_tokens:
+        raise ScannerError(f"Cannot build '{stage}' Nmap command without target tokens.")
+
+    if stage == "discovery":
+        flags = DEFENSIVE_PROFILES[ScanProfileName.DISCOVERY].flags
+    elif stage == "port_scan":
+        if spec.name == ScanProfileName.QUICK_LAB:
+            flags = (
+                "-sT",
+                "--top-ports",
+                "100",
+                "-Pn",
+                "-T4",
+                "-n",
+                "--max-retries",
+                "2",
+                "--host-timeout",
+                "45s",
+                "--stats-every",
+                "2s",
+                "--reason",
+            )
+        else:
+            flags = (
+                "-sT",
+                "--top-ports",
+                "1000",
+                "-Pn",
+                "-T3",
+                "-n",
+                "--max-retries",
+                "2",
+                "--host-timeout",
+                "60s",
+                "--stats-every",
+                "2s",
+                "--reason",
+            )
+    elif stage == "service_nse":
+        if not ports:
+            raise ScannerError("Stage 'service_nse' requires discovered open ports.")
+        base_flags: list[str] = ["-sT", "-sV", "-Pn", "-n", "--max-retries", "2"]
+        if spec.name == ScanProfileName.QUICK_LAB:
+            base_flags.extend(["-T4", "--host-timeout", "90s"])
+        elif spec.name == ScanProfileName.STANDARD_SERVICE:
+            base_flags.extend(
+                ["--version-intensity", "5", "-T3", "--host-timeout", "120s"]
+            )
+        else:
+            base_flags.extend(
+                [
+                    "-T3",
+                    "--host-timeout",
+                    "120s",
+                    "--script",
+                    "banner,ssl-cert,http-title,ssh2-enum-algos",
+                ]
+            )
+        base_flags.extend(["-p", ports, "--stats-every", "2s", "--reason"])
+        flags = tuple(base_flags)
+    else:
+        raise ScannerError(f"Unknown scan stage '{stage}'.")
+
+    _validate_policy_flags(flags)
+    return [nmap_executable, *flags, "-oX", "-", *target_tokens]

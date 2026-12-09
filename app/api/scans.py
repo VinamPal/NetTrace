@@ -37,6 +37,7 @@ from app.services.pipeline import (
     execute_live_scan_job,
     ingest_scan_file,
     request_scan_stop,
+    wait_scan_worker_exit,
 )
 
 router = APIRouter(prefix="/scans", tags=["scans"])
@@ -302,12 +303,66 @@ def stop_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> ScanJob:
         return job
 
     request_scan_stop(scan_id)
+    wait_scan_worker_exit(scan_id, timeout=0.4)
     job.status = "stopped"
-    job.status_message = "Stopped by user"
+    job.status_message = "Stopped by user (resumable)"
     job.error_message = None
     job.completed_at = job.completed_at or datetime.now(UTC)
     db.commit()
     db.refresh(job)
+    return job
+
+
+@router.post("/{scan_id}/resume", response_model=ScanJobResponse, status_code=202)
+def resume_scan(
+    scan_id: int,
+    background_tasks: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+) -> ScanJob:
+    """Resume a stopped or interrupted live scan from its saved stage checkpoint."""
+    wait_scan_worker_exit(scan_id, timeout=2.0)
+    job = db.get(ScanJob, scan_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found.")
+    if job.source_type != "live_nmap":
+        raise HTTPException(
+            status_code=409,
+            detail="Only live scans can be resumed from stage checkpoints.",
+        )
+    if job.status in ("pending", "running"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Scan #{scan_id} is already {job.status}.",
+        )
+    if job.status == "completed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Scan #{scan_id} is already completed.",
+        )
+
+    settings = get_settings()
+    cp = job.checkpoint_json or {}
+    saved_stage = cp.get("stage") or "discovery"
+    allow_remote = (
+        False
+        if settings.offline_mode
+        else bool(cp.get("allow_remote_intel", True))
+    )
+
+    job.status = "pending"
+    job.error_message = None
+    job.completed_at = None
+    job.status_message = f"Resuming from stage: {saved_stage}"
+    db.commit()
+    db.refresh(job)
+
+    background_tasks.add_task(
+        execute_live_scan_job,
+        job.id,
+        settings,
+        allow_remote,
+        get_session_factory(),
+    )
     return job
 
 

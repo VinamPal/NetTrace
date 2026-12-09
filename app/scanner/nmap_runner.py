@@ -1,7 +1,9 @@
 """Safe streaming subprocess Nmap runner with live progress and stop support."""
 
+import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 from collections.abc import Callable
@@ -12,11 +14,12 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.core.exceptions import ScanCancelledError, ScannerError
 from app.core.scope_guard import ValidatedScope
-from app.scanner.profiles import build_nmap_command
+from app.scanner.profiles import build_nmap_command, build_stage_command
 from app.schemas.scan import ScanProfileName
 
 ProgressCallback = Callable[[int, str], None]
 ProcessStartCallback = Callable[[Any], None]
+PercentMapper = Callable[[str, float], int]
 
 _TASK_BEGIN_RE = re.compile(r'<taskbegin\b[^>]*\btask="([^"]+)"')
 _TASK_PROGRESS_RE = re.compile(
@@ -64,54 +67,69 @@ def _map_nmap_task_percent(task_name: str, task_pct: float) -> int:
     return int(round(15 + (clamped / 100.0) * 70))
 
 
-def terminate_nmap_process(proc: Any) -> None:
-    """Terminate an active Nmap subprocess cleanly, with forced kill fallback."""
+def _kill_process_tree(proc: Any, sig_kill: bool = False) -> None:
     if proc is None:
         return
+    pid = getattr(proc, "pid", None)
+    if os.name == "posix" and isinstance(pid, int) and hasattr(os, "killpg"):
+        sig = signal.SIGKILL if sig_kill else signal.SIGTERM
+        try:
+            os.killpg(pid, sig)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     try:
-        if hasattr(proc, "terminate"):
-            proc.terminate()
-        else:
+        if sig_kill or not hasattr(proc, "terminate"):
             proc.kill()
+        else:
+            proc.terminate()
     except OSError:
+        pass
+
+
+def terminate_nmap_process(proc: Any) -> None:
+    """Terminate an active Nmap subprocess cleanly, with rapid kill fallback."""
+    if proc is None:
         return
+    _kill_process_tree(proc, sig_kill=False)
 
     if hasattr(proc, "poll") and proc.poll() is None:
         def _force_kill_if_running() -> None:
             try:
                 if proc.poll() is None:
-                    proc.kill()
+                    _kill_process_tree(proc, sig_kill=True)
             except OSError:
                 pass
 
-        fallback = threading.Timer(1.0, _force_kill_if_running)
+        fallback = threading.Timer(0.35, _force_kill_if_running)
         fallback.daemon = True
         fallback.start()
 
 
-def run_nmap_scan(
-    scope: ValidatedScope,
-    profile: ScanProfileName | str = ScanProfileName.STANDARD_SERVICE,
-    settings: Settings | None = None,
+def _execute_nmap_command(
+    cmd: list[str],
+    executable: str,
+    cfg: Settings,
     progress_callback: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
     on_process_start: ProcessStartCallback | None = None,
+    pct_mapper: PercentMapper | None = None,
 ) -> NmapExecutionResult:
-    """Execute an allowlisted defensive Nmap scan and stream progress updates."""
+    """Execute a pre-validated Nmap command vector and stream XML/progress."""
     if cancel_event is not None and cancel_event.is_set():
         raise ScanCancelledError("Nmap scan was stopped by user.")
 
-    cfg = settings or get_settings()
-    executable = resolve_nmap_executable(cfg.nmap_path)
-    cmd = build_nmap_command(executable, profile, scope)
+    popen_kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "shell": False,
+    }
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
 
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=False,
-        )
+        proc = subprocess.Popen(cmd, **popen_kwargs)
     except OSError as exc:
         raise ScannerError(f"Failed to invoke Nmap binary '{executable}': {exc}") from exc
 
@@ -133,7 +151,7 @@ def run_nmap_scan(
     if timeout_seconds is not None:
         def _on_timeout() -> None:
             timed_out.set()
-            proc.kill()
+            _kill_process_tree(proc, sig_kill=True)
 
         timer = threading.Timer(timeout_seconds, _on_timeout)
         timer.daemon = True
@@ -151,7 +169,8 @@ def run_nmap_scan(
     stderr_thread.start()
 
     stdout_chunks: list[bytes] = []
-    last_pct = 10
+    mapper = pct_mapper or _map_nmap_task_percent
+    last_pct = 0
 
     try:
         if proc.stdout is not None:
@@ -170,7 +189,7 @@ def run_nmap_scan(
                     task_name = prog_match.group(1)
                     task_pct = float(prog_match.group(2))
                     remaining = prog_match.group(3)
-                    mapped = max(last_pct, _map_nmap_task_percent(task_name, task_pct))
+                    mapped = max(last_pct, mapper(task_name, task_pct))
                     last_pct = mapped
                     eta_part = f", ~{remaining}s left" if remaining else ""
                     progress_callback(
@@ -182,7 +201,7 @@ def run_nmap_scan(
                 begin_match = _TASK_BEGIN_RE.search(line_str)
                 if begin_match:
                     task_name = begin_match.group(1)
-                    mapped = max(last_pct, _map_nmap_task_percent(task_name, 0.0))
+                    mapped = max(last_pct, mapper(task_name, 0.0))
                     last_pct = mapped
                     progress_callback(mapped, f"Nmap starting: {task_name}")
 
@@ -212,4 +231,64 @@ def run_nmap_scan(
         xml_bytes=xml_bytes,
         stderr=stderr_text,
         return_code=return_code,
+    )
+
+
+def run_nmap_scan(
+    scope: ValidatedScope,
+    profile: ScanProfileName | str = ScanProfileName.STANDARD_SERVICE,
+    settings: Settings | None = None,
+    progress_callback: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: ProcessStartCallback | None = None,
+) -> NmapExecutionResult:
+    """Execute an allowlisted defensive Nmap scan and stream progress updates."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise ScanCancelledError("Nmap scan was stopped by user.")
+
+    cfg = settings or get_settings()
+    executable = resolve_nmap_executable(cfg.nmap_path)
+    cmd = build_nmap_command(executable, profile, scope)
+    return _execute_nmap_command(
+        cmd=cmd,
+        executable=executable,
+        cfg=cfg,
+        progress_callback=progress_callback,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
+    )
+
+
+def run_nmap_stage(
+    target_tokens: list[str],
+    profile: ScanProfileName | str,
+    stage: str,
+    ports: str | None = None,
+    settings: Settings | None = None,
+    progress_callback: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: ProcessStartCallback | None = None,
+    pct_mapper: PercentMapper | None = None,
+) -> NmapExecutionResult:
+    """Execute one persisted stage (discovery, port_scan, or service_nse)."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise ScanCancelledError("Nmap scan was stopped by user.")
+
+    cfg = settings or get_settings()
+    executable = resolve_nmap_executable(cfg.nmap_path)
+    cmd = build_stage_command(
+        nmap_executable=executable,
+        profile=profile,
+        target_tokens=target_tokens,
+        stage=stage,
+        ports=ports,
+    )
+    return _execute_nmap_command(
+        cmd=cmd,
+        executable=executable,
+        cfg=cfg,
+        progress_callback=progress_callback,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
+        pct_mapper=pct_mapper,
     )

@@ -10,8 +10,16 @@ import pytest
 from app.config import Settings
 from app.core.exceptions import ScanCancelledError, ScannerError
 from app.core.scope_guard import validate_target_spec
-from app.scanner.nmap_runner import resolve_nmap_executable, run_nmap_scan
-from app.scanner.profiles import build_nmap_command, get_profile_spec
+from app.scanner.nmap_runner import (
+    resolve_nmap_executable,
+    run_nmap_scan,
+    run_nmap_stage,
+)
+from app.scanner.profiles import (
+    build_nmap_command,
+    build_stage_command,
+    get_profile_spec,
+)
 from app.schemas.scan import ScanProfileName
 
 
@@ -185,3 +193,51 @@ def test_default_scan_timeout_removed_and_manual_cancel_terminates(monkeypatch) 
             on_process_start=_trigger_stop,
         )
     assert fake_proc.terminated is True
+
+
+def test_build_stage_command_and_run_nmap_stage(monkeypatch) -> None:
+    disc_cmd = build_stage_command(
+        "nmap", ScanProfileName.QUICK_LAB, ["192.168.56.0/24"], stage="discovery"
+    )
+    assert "-sn" in disc_cmd
+    assert "-oX" in disc_cmd
+
+    port_cmd = build_stage_command(
+        "nmap", ScanProfileName.STANDARD_SERVICE, ["192.168.56.101"], stage="port_scan"
+    )
+    assert "-Pn" in port_cmd
+    assert "--top-ports" in port_cmd
+    assert "-sV" not in port_cmd
+
+    svc_cmd = build_stage_command(
+        "nmap",
+        ScanProfileName.SAFE_NSE_AUDIT,
+        ["192.168.56.101"],
+        stage="service_nse",
+        ports="21,22,80",
+    )
+    assert "-sV" in svc_cmd
+    assert "-Pn" in svc_cmd
+    assert "-p" in svc_cmd and "21,22,80" in svc_cmd
+    assert "--script" in svc_cmd
+
+    with pytest.raises(ScannerError, match="requires discovered open ports"):
+        build_stage_command(
+            "nmap", ScanProfileName.QUICK_LAB, ["192.168.56.101"], stage="service_nse"
+        )
+
+    fixture = Path(__file__).parent / "fixtures" / "lab_scan_v1.xml"
+    monkeypatch.setattr("app.scanner.nmap_runner.resolve_nmap_executable", lambda _p: "nmap")
+    monkeypatch.setattr(
+        "app.scanner.nmap_runner.subprocess.Popen",
+        lambda *_a, **_kw: _FakePopen(stdout_bytes=fixture.read_bytes()),
+    )
+    res = run_nmap_stage(
+        target_tokens=["192.168.56.101"],
+        profile=ScanProfileName.QUICK_LAB,
+        stage="service_nse",
+        ports="21,22",
+        settings=Settings(),
+    )
+    assert res.return_code == 0
+    assert b"<nmaprun" in res.xml_bytes

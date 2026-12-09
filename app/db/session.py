@@ -19,6 +19,7 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     connect_args: dict[str, Any] = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+        connect_args["timeout"] = 30.0
 
     engine = create_engine(url, connect_args=connect_args, future=True)
 
@@ -28,6 +29,7 @@ def create_db_engine(database_url: str | None = None) -> Engine:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON;")
             cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA busy_timeout=10000;")
             cursor.close()
 
     return engine
@@ -98,6 +100,7 @@ def _ensure_sqlite_scan_job_columns(engine: Engine) -> None:
             "progress_percent": "INTEGER NOT NULL DEFAULT 0",
             "status_message": "VARCHAR(255)",
             "is_archived": "BOOLEAN NOT NULL DEFAULT 0",
+            "checkpoint_json": "TEXT",
         },
     )
     _ensure_table_columns(
