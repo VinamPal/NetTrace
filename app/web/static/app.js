@@ -10,6 +10,7 @@ const state = {
   findings: [],
   pollTimer: null,
   hadActiveScans: false,
+  activeScanId: null,
   activeMenuTrigger: null,
 };
 
@@ -559,29 +560,40 @@ async function loadScans() {
       (s) => s.status === "pending" || s.status === "running"
     );
     const banner = document.getElementById("active-scan-banner");
+    const stopBannerBtn = document.getElementById("stop-active-scan-btn");
     if (activeScans.length) {
       const active = activeScans[0];
+      state.activeScanId = active.id;
       const pct = active.progress_percent ?? 0;
       document.getElementById("active-scan-label").textContent =
         `Scan #${active.id} (${active.name}) — ${active.status_message || active.status}`;
       document.getElementById("active-scan-pct").textContent = `${pct}%`;
       document.getElementById("active-scan-bar").style.width = `${pct}%`;
+      if (stopBannerBtn) {
+        stopBannerBtn.disabled = false;
+        stopBannerBtn.textContent = "Stop Scan";
+      }
       banner.style.display = "block";
       state.hadActiveScans = true;
       if (state.pollTimer) clearTimeout(state.pollTimer);
       state.pollTimer = setTimeout(loadScans, 2000);
     } else {
+      state.activeScanId = null;
       banner.style.display = "none";
       if (state.hadActiveScans) {
         state.hadActiveScans = false;
         const latest = scans[0];
         if (latest) {
-          showToast(
-            latest.status === "completed"
-              ? `Scan #${latest.id} completed (${latest.summary_json?.deduplicated_findings ?? 0} findings).`
-              : `Scan #${latest.id} failed: ${latest.error_message || "see scan history"}`,
-            latest.status !== "completed"
-          );
+          if (latest.status === "stopped") {
+            showToast(`Scan #${latest.id} stopped by user.`, false);
+          } else {
+            showToast(
+              latest.status === "completed"
+                ? `Scan #${latest.id} completed (${latest.summary_json?.deduplicated_findings ?? 0} findings).`
+                : `Scan #${latest.id} failed: ${latest.error_message || "see scan history"}`,
+              latest.status !== "completed"
+            );
+          }
         }
         loadOverview();
         if (state.activeView === "assets") loadAssets();
@@ -598,12 +610,20 @@ async function loadScans() {
           const sum = s.summary_json || {};
           const pct = s.progress_percent ?? (s.status === "completed" ? 100 : 0);
           const isRunning = s.status === "pending" || s.status === "running";
+          const statusBadgeClass =
+            s.status === "completed"
+              ? "badge-LOW"
+              : s.status === "failed"
+                ? "badge-CRITICAL"
+                : s.status === "stopped"
+                  ? "badge-STOPPED"
+                  : "badge-MEDIUM";
           const statusNote = s.status === "failed"
             ? (s.error_message || s.status_message || "Failed")
             : (s.status_message || "");
           const startedText = formatDateTime(s.started_at);
           const completedSub = s.completed_at
-            ? `Done: ${formatDateTime(s.completed_at)}`
+            ? `${s.status === "stopped" ? "Stopped" : "Done"}: ${formatDateTime(s.completed_at)}`
             : "In progress";
           return `<tr class="${s.is_archived ? "row-archived" : ""}">
             <td class="mono">#${s.id}</td>
@@ -614,7 +634,7 @@ async function loadScans() {
             <td class="tabular">${escapeHtml(startedText)}<br/><span class="kpi-sub">${escapeHtml(completedSub)}</span></td>
             <td>${escapeHtml(s.source_type)} · ${escapeHtml(s.profile)}</td>
             <td>
-              <span class="badge ${s.status === "completed" ? "badge-LOW" : s.status === "failed" ? "badge-CRITICAL" : "badge-MEDIUM"}">${escapeHtml(s.status)} (${pct}%)</span>
+              <span class="badge ${statusBadgeClass}">${escapeHtml(s.status)} (${pct}%)</span>
               ${isRunning ? `<div class="progress-track" style="margin-top:5px;width:130px;"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
               ${statusNote ? `<div class="kpi-sub" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(statusNote)}">${escapeHtml(statusNote)}</div>` : ""}
             </td>
@@ -624,7 +644,9 @@ async function loadScans() {
               <div class="action-cell">
                 ${s.status === "completed" ? `<button type="button" class="btn btn-sm" onclick="inspectScanDelta(${s.id})">Delta</button>
                 <a class="btn btn-sm" href="/api/v1/reports/${s.id}?format=pdf&include_history=false" target="_blank">PDF</a>` : ""}
-                ${!isRunning ? `<button type="button" class="kebab-btn" aria-label="More scan actions" aria-expanded="false" onclick="toggleRowMenu(event, 'scan', ${s.id})">${KEBAB_ICON_SVG}</button>` : ""}
+                ${isRunning
+                  ? `<button type="button" class="btn btn-sm btn-danger" onclick="stopScan(${s.id})">Stop</button>`
+                  : `<button type="button" class="kebab-btn" aria-label="More scan actions" aria-expanded="false" onclick="toggleRowMenu(event, 'scan', ${s.id})">${KEBAB_ICON_SVG}</button>`}
               </div>
             </td>
           </tr>`;
@@ -830,6 +852,27 @@ async function toggleArchiveItem(kind, id, displayName, currentlyArchived) {
     showToast(`${currentlyArchived ? "Restored" : "Archived"} ${displayName}.`);
     await Promise.all([loadScans(), loadOverview(), loadAssets(), loadFindings()]);
   } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function stopScan(scanId) {
+  const stopBtn = document.getElementById("stop-active-scan-btn");
+  if (stopBtn && state.activeScanId === scanId) {
+    stopBtn.disabled = true;
+    stopBtn.textContent = "Stopping...";
+  }
+  try {
+    await apiJson(`/api/v1/scans/${scanId}/stop`, { method: "POST" });
+    if (state.pollTimer) clearTimeout(state.pollTimer);
+    state.hadActiveScans = false;
+    showToast(`Stopped Scan #${scanId}.`);
+    await Promise.all([loadScans(), loadOverview()]);
+  } catch (err) {
+    if (stopBtn) {
+      stopBtn.disabled = false;
+      stopBtn.textContent = "Stop Scan";
+    }
     showToast(err.message, true);
   }
 }
@@ -1044,6 +1087,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+  document.getElementById("stop-active-scan-btn")?.addEventListener("click", () => {
+    if (state.activeScanId) stopScan(state.activeScanId);
+  });
   document.getElementById("report-include-history")?.addEventListener("change", renderReportsTable);
 
   document.getElementById("clear-scans-btn")?.addEventListener("click", async () => {

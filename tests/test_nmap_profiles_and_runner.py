@@ -1,13 +1,14 @@
 """Unit tests for defensive Nmap scan profiles and streaming Popen runner."""
 
 import io
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from app.config import Settings
-from app.core.exceptions import ScannerError
+from app.core.exceptions import ScanCancelledError, ScannerError
 from app.core.scope_guard import validate_target_spec
 from app.scanner.nmap_runner import resolve_nmap_executable, run_nmap_scan
 from app.scanner.profiles import build_nmap_command, get_profile_spec
@@ -15,7 +16,7 @@ from app.schemas.scan import ScanProfileName
 
 
 class _FakePopen:
-    """Minimal Popen double supporting stdout/stderr streaming, wait, and kill."""
+    """Minimal Popen double supporting stdout/stderr streaming, wait, terminate, and kill."""
 
     def __init__(
         self,
@@ -29,11 +30,25 @@ class _FakePopen:
         self._returncode = returncode
         self._delay = delay_seconds
         self.killed = False
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        if self.killed or self.terminated or self._delay <= 0.0:
+            return self._returncode
+        return None
 
     def wait(self) -> int:
-        if self._delay:
-            time.sleep(self._delay)
+        deadline = time.monotonic() + self._delay
+        while self._delay > 0.0 and not (self.killed or self.terminated):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.01, remaining))
         return self._returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self._delay = 0.0
 
     def kill(self) -> None:
         self.killed = True
@@ -132,3 +147,41 @@ def test_run_nmap_scan_timeout_and_nonzero_exit(monkeypatch) -> None:
     )
     with pytest.raises(ScannerError, match="Permission denied"):
         run_nmap_scan(scope, ScanProfileName.DISCOVERY, Settings())
+
+
+def test_default_scan_timeout_removed_and_manual_cancel_terminates(monkeypatch) -> None:
+    assert Settings().scan_timeout_seconds is None
+    assert Settings(scan_timeout_seconds="").scan_timeout_seconds is None
+    assert Settings(scan_timeout_seconds=0).scan_timeout_seconds is None
+
+    monkeypatch.setattr("app.scanner.nmap_runner.resolve_nmap_executable", lambda _p: "nmap")
+
+    timer_calls: list[float] = []
+    orig_timer = threading.Timer
+    monkeypatch.setattr(
+        "app.scanner.nmap_runner.threading.Timer",
+        lambda sec, fn: timer_calls.append(sec) or orig_timer(sec, fn),
+    )
+
+    fake_proc = _FakePopen(stdout_bytes=b"", returncode=-15, delay_seconds=2.0)
+    monkeypatch.setattr(
+        "app.scanner.nmap_runner.subprocess.Popen",
+        lambda *_a, **_kw: fake_proc,
+    )
+    cancel_event = threading.Event()
+    scope = validate_target_spec("192.168.56.101", ["192.168.56.0/24"])
+
+    def _trigger_stop(proc: _FakePopen) -> None:
+        assert proc is fake_proc
+        assert timer_calls == []
+        cancel_event.set()
+
+    with pytest.raises(ScanCancelledError, match="stopped by user"):
+        run_nmap_scan(
+            scope,
+            ScanProfileName.DISCOVERY,
+            Settings(),
+            cancel_event=cancel_event,
+            on_process_start=_trigger_stop,
+        )
+    assert fake_proc.terminated is True

@@ -13,6 +13,10 @@ class ScannerError(NetTraceError):
     """Raised when Nmap execution fails or the scanner binary is unavailable."""
 
 
+class ScanCancelledError(ScannerError):
+    """Raised when an active scan is terminated by user request."""
+
+
 class ParseError(NetTraceError):
     """Raised when scan output XML/JSON cannot be parsed safely."""
 

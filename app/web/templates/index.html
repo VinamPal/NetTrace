@@ -54,7 +54,10 @@
         <div id="active-scan-banner" class="scan-banner" style="display:none;">
           <div class="scan-banner-head">
             <span id="active-scan-label" class="mono">Scanning...</span>
-            <strong id="active-scan-pct" class="tabular">0%</strong>
+            <div class="action-cell">
+              <strong id="active-scan-pct" class="tabular">0%</strong>
+              <button id="stop-active-scan-btn" type="button" class="btn btn-sm btn-danger">Stop Scan</button>
+            </div>
           </div>
           <div class="progress-track"><div id="active-scan-bar" class="progress-fill" style="width:0%"></div></div>
         </div>

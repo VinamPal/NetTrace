@@ -1,6 +1,8 @@
 """End-to-end orchestration pipeline: Scan -> Parse -> Correlate -> Persist -> Delta."""
 
 import ipaddress
+import threading
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings, get_settings
-from app.core.exceptions import NetTraceError, ScopeViolationError
+from app.core.exceptions import NetTraceError, ScanCancelledError, ScopeViolationError
 from app.core.scope_guard import validate_target_spec
 from app.correlation.correlator import correlate_scan
 from app.correlation.delta_engine import (
@@ -20,7 +22,7 @@ from app.db.models import Asset, HostSnapshot, ScanJob, ServiceObservation
 from app.db.session import get_session_factory
 from app.intel.feed_manager import FeedManager
 from app.scanner.nmap_parser import parse_nmap_xml, parse_scan_json
-from app.scanner.nmap_runner import run_nmap_scan
+from app.scanner.nmap_runner import run_nmap_scan, terminate_nmap_process
 from app.scanner.profiles import get_profile_spec
 from app.schemas.asset import ParsedScanResult
 from app.schemas.finding import FindingLifecycle
@@ -245,6 +247,69 @@ def recover_interrupted_scans(db: Session) -> int:
     return len(stale)
 
 
+@dataclass
+class _ScanControl:
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    proc: Any = None
+
+
+_SCAN_CONTROLS: dict[int, _ScanControl] = {}
+_SCAN_CONTROLS_LOCK = threading.Lock()
+
+
+def _acquire_scan_control(scan_id: int) -> _ScanControl:
+    with _SCAN_CONTROLS_LOCK:
+        ctrl = _SCAN_CONTROLS.get(scan_id)
+        if ctrl is None:
+            ctrl = _ScanControl()
+            _SCAN_CONTROLS[scan_id] = ctrl
+        return ctrl
+
+
+def _attach_scan_process(scan_id: int, proc: Any) -> None:
+    should_terminate = False
+    with _SCAN_CONTROLS_LOCK:
+        ctrl = _SCAN_CONTROLS.get(scan_id)
+        if ctrl is not None:
+            ctrl.proc = proc
+            should_terminate = ctrl.cancel_event.is_set()
+    if should_terminate:
+        terminate_nmap_process(proc)
+
+
+def _release_scan_control(scan_id: int) -> None:
+    with _SCAN_CONTROLS_LOCK:
+        _SCAN_CONTROLS.pop(scan_id, None)
+
+
+def request_scan_stop(scan_id: int) -> bool:
+    """Signal an active scan job to cancel and terminate its Nmap process."""
+    proc = None
+    had_control = False
+    with _SCAN_CONTROLS_LOCK:
+        ctrl = _SCAN_CONTROLS.get(scan_id)
+        if ctrl is not None:
+            ctrl.cancel_event.set()
+            proc = ctrl.proc
+            had_control = True
+    if proc is not None:
+        terminate_nmap_process(proc)
+    return had_control
+
+
+def _mark_scan_stopped(db: Session, scan_id: int) -> ScanJob | None:
+    stopped_job = db.get(ScanJob, scan_id)
+    if stopped_job is None:
+        return None
+    stopped_job.status = "stopped"
+    stopped_job.status_message = "Stopped by user"
+    stopped_job.error_message = None
+    stopped_job.completed_at = stopped_job.completed_at or datetime.now(UTC)
+    db.commit()
+    db.refresh(stopped_job)
+    return stopped_job
+
+
 def execute_live_scan_job(
     scan_id: int,
     settings: Settings | None = None,
@@ -254,63 +319,93 @@ def execute_live_scan_job(
     """Execute a pending live Nmap scan job inside its own DB session."""
     cfg = settings or get_settings()
     factory = session_factory or get_session_factory()
+    ctrl = _acquire_scan_control(scan_id)
 
-    with factory() as db:
-        job = db.get(ScanJob, scan_id)
-        if job is None:
-            return None
+    try:
+        with factory() as db:
+            job = db.get(ScanJob, scan_id)
+            if job is None:
+                return None
 
-        job.status = "running"
-        job.progress_percent = 5
-        job.status_message = "Validating authorized lab scope"
-        job.error_message = None
-        db.commit()
+            if job.status == "stopped" or ctrl.cancel_event.is_set():
+                ctrl.cancel_event.set()
+                return _mark_scan_stopped(db, scan_id)
 
-        last_reported = {"pct": 5}
+            job.status = "running"
+            job.progress_percent = 5
+            job.status_message = "Validating target scope"
+            job.error_message = None
+            db.commit()
 
-        def _on_progress(pct: int, msg: str) -> None:
-            if pct >= last_reported["pct"] + 2 or pct in (10, 85) or msg != job.status_message:
-                last_reported["pct"] = pct
-                _update_scan_progress(db, job, pct, msg)
+            last_reported = {"pct": 5}
 
-        try:
-            scope = validate_target_spec(
-                target_spec=job.target_spec,
-                allowed_cidrs=cfg.allowed_cidr_list,
-                allow_private_only=cfg.allow_private_only,
-                max_scan_hosts=cfg.max_scan_hosts,
-            )
-            _update_scan_progress(db, job, 10, f"Launching Nmap ({job.profile})")
-            exec_res = run_nmap_scan(
-                scope=scope,
-                profile=job.profile,
-                settings=cfg,
-                progress_callback=_on_progress,
-            )
-            _update_scan_progress(db, job, 88, "Parsing Nmap XML output")
-            parsed = parse_nmap_xml(exec_res.xml_bytes)
-            _update_scan_progress(
-                db, job, 92, "Correlating services & computing baseline delta"
-            )
-            return _ingest_parsed_result(
-                db=db,
-                job=job,
-                parsed=parsed,
-                settings=cfg,
-                allow_remote_intel=allow_remote_intel,
-            )
-        except Exception as exc:
-            db.rollback()
-            failed_job = db.get(ScanJob, scan_id)
-            if failed_job is not None:
-                failed_job.status = "failed"
-                failed_job.status_message = f"Failed: {str(exc)[:200]}"
-                failed_job.error_message = str(exc)
-                failed_job.completed_at = datetime.now(UTC)
-                db.commit()
-                db.refresh(failed_job)
-                return failed_job
-            return None
+            def _on_progress(pct: int, msg: str) -> None:
+                if ctrl.cancel_event.is_set():
+                    return
+                if (
+                    pct >= last_reported["pct"] + 2
+                    or pct in (10, 85)
+                    or msg != job.status_message
+                ):
+                    last_reported["pct"] = pct
+                    _update_scan_progress(db, job, pct, msg)
+
+            try:
+                scope = validate_target_spec(
+                    target_spec=job.target_spec,
+                    allowed_cidrs=cfg.allowed_cidr_list,
+                    allow_private_only=cfg.allow_private_only,
+                    max_scan_hosts=cfg.max_scan_hosts,
+                )
+                if ctrl.cancel_event.is_set():
+                    raise ScanCancelledError("Scan stopped by user.")
+
+                _update_scan_progress(db, job, 10, f"Launching Nmap ({job.profile})")
+                exec_res = run_nmap_scan(
+                    scope=scope,
+                    profile=job.profile,
+                    settings=cfg,
+                    progress_callback=_on_progress,
+                    cancel_event=ctrl.cancel_event,
+                    on_process_start=lambda proc: _attach_scan_process(scan_id, proc),
+                )
+                if ctrl.cancel_event.is_set():
+                    raise ScanCancelledError("Scan stopped by user.")
+
+                _update_scan_progress(db, job, 88, "Parsing Nmap XML output")
+                parsed = parse_nmap_xml(exec_res.xml_bytes)
+                if ctrl.cancel_event.is_set():
+                    raise ScanCancelledError("Scan stopped by user.")
+
+                _update_scan_progress(
+                    db, job, 92, "Correlating services & computing baseline delta"
+                )
+                return _ingest_parsed_result(
+                    db=db,
+                    job=job,
+                    parsed=parsed,
+                    settings=cfg,
+                    allow_remote_intel=allow_remote_intel,
+                )
+            except ScanCancelledError:
+                db.rollback()
+                return _mark_scan_stopped(db, scan_id)
+            except Exception as exc:
+                db.rollback()
+                if ctrl.cancel_event.is_set():
+                    return _mark_scan_stopped(db, scan_id)
+                failed_job = db.get(ScanJob, scan_id)
+                if failed_job is not None:
+                    failed_job.status = "failed"
+                    failed_job.status_message = f"Failed: {str(exc)[:200]}"
+                    failed_job.error_message = str(exc)
+                    failed_job.completed_at = datetime.now(UTC)
+                    db.commit()
+                    db.refresh(failed_job)
+                    return failed_job
+                return None
+    finally:
+        _release_scan_control(scan_id)
 
 
 def ingest_scan_file(

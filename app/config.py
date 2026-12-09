@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -33,9 +33,24 @@ class Settings(BaseSettings):
     allow_private_only: bool = False
     max_scan_hosts: int = Field(default=4096, ge=1, le=65536)
 
-    # Scanner settings
+    # Scanner settings (None / <=0 means unlimited scan duration until completion or manual stop)
     nmap_path: str = "nmap"
-    scan_timeout_seconds: int = Field(default=600, ge=30, le=3600)
+    scan_timeout_seconds: int | None = Field(default=None, ge=0)
+
+    @field_validator("scan_timeout_seconds", mode="before")
+    @classmethod
+    def _normalize_scan_timeout(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            trimmed = value.strip().lower()
+            if trimmed in ("", "none", "null", "unlimited", "0"):
+                return None
+            parsed = int(trimmed)
+            return None if parsed <= 0 else parsed
+        if isinstance(value, int) and value <= 0:
+            return None
+        return value  # type: ignore[return-value]
 
     # Threat intelligence settings
     offline_mode: bool = False

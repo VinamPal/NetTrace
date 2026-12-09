@@ -62,6 +62,7 @@
 - **Live Progress, Report, Open-Target & Delete Upgrade `pytest`:** `31 passed` (added unrestricted IP/subnet mode, streaming Nmap `--stats-every 2s`, scan date/time, `include_history` PDF toggle, active host OS/device/vendor details, and delete/clear actions for scans, reports, assets, and findings)
 - **Archive Kebab Menus & Interactive Overview Upgrade `pytest`:** `32 passed` (replaced inline row Delete buttons with `⋯` menus containing Archive/Unarchive + Delete across Scans, Reports, Assets, and Findings; added scan filter selector, clickable KPIs/Funnel/Telemetry bars/Watchlist modals, and interactive Breakdown Donut)
 - **License, Copyright & Funnel Boundary Fix `pytest`:** `32 passed` (added `LICENSE`, `pyproject.toml`/`README.md`/UI/report copyright notices for Vinam Pal, and removed negative-margin overlap on `.funnel-col-interactive` and `.bar-row-interactive`)
+- **Unlimited Scan Runtime & Stop Control Upgrade `pytest`:** `34 passed` (removed default 600s `scan_timeout_seconds` cap, added active scan cancellation/subprocess termination registry, `POST /api/v1/scans/{scan_id}/stop`, and Stop buttons in the active scan banner and History & Deltas rows)
 - **Latest `ruff check .`:** `All checks passed!`
 
 ## Upcoming Roadmap

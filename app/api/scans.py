@@ -1,5 +1,6 @@
 """REST API endpoints for launching, uploading, inspecting, and comparing scans."""
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import (
@@ -35,6 +36,7 @@ from app.services.pipeline import (
     create_live_scan_job,
     execute_live_scan_job,
     ingest_scan_file,
+    request_scan_stop,
 )
 
 router = APIRouter(prefix="/scans", tags=["scans"])
@@ -285,6 +287,30 @@ def clear_all_scans(db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
     return {"status": "cleared", "deleted_scans": deleted_scans}
 
 
+@router.post("/{scan_id}/stop", response_model=ScanJobResponse)
+def stop_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> ScanJob:
+    """Terminate an active or queued scan job cleanly."""
+    job = db.get(ScanJob, scan_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found.")
+    if job.status in ("completed", "failed"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Scan #{scan_id} is already {job.status} and cannot be stopped.",
+        )
+    if job.status == "stopped":
+        return job
+
+    request_scan_stop(scan_id)
+    job.status = "stopped"
+    job.status_message = "Stopped by user"
+    job.error_message = None
+    job.completed_at = job.completed_at or datetime.now(UTC)
+    db.commit()
+    db.refresh(job)
+    return job
+
+
 @router.post("/{scan_id}/archive", response_model=ScanJobResponse)
 def archive_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> ScanJob:
     """Archive a scan job so it stays hidden from active history and reports."""
@@ -318,8 +344,10 @@ def delete_scan(scan_id: int, db: Annotated[Session, Depends(get_db)]) -> None:
     if job.status == "running":
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot delete Scan #{scan_id} while it is actively running.",
+            detail=f"Cannot delete Scan #{scan_id} while it is actively running. Stop it first.",
         )
+    if job.status == "pending":
+        request_scan_stop(scan_id)
 
     # Preserve findings still observed in later scans before deleting an older scan.
     reassigned = db.scalars(

@@ -323,3 +323,103 @@ def test_stale_scan_recovery_and_progress_fields(tmp_path: Path, monkeypatch) ->
     get_settings.cache_clear()
     db_session._engine = None
     db_session._session_factory = None
+
+
+def test_stop_active_scan_endpoint_and_ui_control(tmp_path: Path, monkeypatch) -> None:
+    import threading
+
+    from app.core.exceptions import ScanCancelledError
+    from app.services import pipeline as pipeline_mod
+
+    started = threading.Event()
+    released = threading.Event()
+
+    def _fake_slow_scan(
+        scope,
+        profile="standard_service",
+        settings=None,
+        progress_callback=None,
+        cancel_event=None,
+        on_process_start=None,
+    ):
+        class _DummyProc:
+            def terminate(self) -> None:
+                released.set()
+
+            def kill(self) -> None:
+                released.set()
+
+            def poll(self):
+                return 0 if released.is_set() else None
+
+        if on_process_start is not None:
+            on_process_start(_DummyProc())
+        if progress_callback is not None:
+            progress_callback(25, "Nmap Connect Scan: 25%")
+        started.set()
+        released.wait(timeout=3.0)
+        if cancel_event is not None and cancel_event.is_set():
+            raise ScanCancelledError("Nmap scan was stopped by user.")
+        raise AssertionError("Expected scan cancellation to stop slow scan")
+
+    monkeypatch.setattr(pipeline_mod, "run_nmap_scan", _fake_slow_scan)
+
+    with _make_isolated_client(tmp_path, monkeypatch) as client:
+        # Avoid spawning TestClient's BackgroundTask before we inspect running state:
+        # run the background job in our own thread against the same SQLite DB.
+        from app.db.models import ScanJob
+
+        with db_session.get_session_factory()() as db:
+            job = ScanJob(
+                name="Long Subnet Sweep",
+                target_spec="192.168.56.101",
+                profile="discovery",
+                status="pending",
+            )
+            db.add(job)
+            db.commit()
+            db.refresh(job)
+            scan_id = job.id
+
+        worker = threading.Thread(
+            target=pipeline_mod.execute_live_scan_job,
+            args=(scan_id, get_settings(), False, db_session.get_session_factory()),
+        )
+        worker.start()
+        assert started.wait(timeout=3.0)
+
+        # Stopping the active scan sets status="stopped" and terminates the runner cleanly
+        stop_resp = client.post(f"/api/v1/scans/{scan_id}/stop")
+        assert stop_resp.status_code == 200
+        assert stop_resp.json()["status"] == "stopped"
+        assert stop_resp.json()["status_message"] == "Stopped by user"
+
+        worker.join(timeout=3.0)
+        assert not worker.is_alive()
+
+        fetched = client.get(f"/api/v1/scans/{scan_id}").json()["scan"]
+        assert fetched["status"] == "stopped"
+        assert fetched["progress_percent"] == 25
+
+        # Stopped scan can now be deleted cleanly
+        assert client.delete(f"/api/v1/scans/{scan_id}").status_code == 204
+
+        # Completed scan returns 409 Conflict if stop is requested
+        fixtures_dir = Path(__file__).parent / "fixtures"
+        xml_v1 = (fixtures_dir / "lab_scan_v1.xml").read_bytes()
+        done_scan = client.post(
+            "/api/v1/scans/upload",
+            data={"name": "Finished Scan", "allow_remote_intel": "false"},
+            files={"file": ("lab_scan_v1.xml", xml_v1, "application/xml")},
+        ).json()
+        assert client.post(f"/api/v1/scans/{done_scan['id']}/stop").status_code == 409
+
+        # Dashboard HTML exposes global Stop Scan button
+        ui_html = client.get("/dashboard").text
+        assert "stop-active-scan-btn" in ui_html
+
+    if db_session._engine is not None:
+        db_session._engine.dispose()
+    get_settings.cache_clear()
+    db_session._engine = None
+    db_session._session_factory = None

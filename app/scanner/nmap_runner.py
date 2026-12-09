@@ -1,4 +1,4 @@
-"""Safe streaming subprocess Nmap runner with timeout and live progress tracking."""
+"""Safe streaming subprocess Nmap runner with live progress and stop support."""
 
 import re
 import shutil
@@ -7,14 +7,16 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.config import Settings, get_settings
-from app.core.exceptions import ScannerError
+from app.core.exceptions import ScanCancelledError, ScannerError
 from app.core.scope_guard import ValidatedScope
 from app.scanner.profiles import build_nmap_command
 from app.schemas.scan import ScanProfileName
 
 ProgressCallback = Callable[[int, str], None]
+ProcessStartCallback = Callable[[Any], None]
 
 _TASK_BEGIN_RE = re.compile(r'<taskbegin\b[^>]*\btask="([^"]+)"')
 _TASK_PROGRESS_RE = re.compile(
@@ -62,13 +64,43 @@ def _map_nmap_task_percent(task_name: str, task_pct: float) -> int:
     return int(round(15 + (clamped / 100.0) * 70))
 
 
+def terminate_nmap_process(proc: Any) -> None:
+    """Terminate an active Nmap subprocess cleanly, with forced kill fallback."""
+    if proc is None:
+        return
+    try:
+        if hasattr(proc, "terminate"):
+            proc.terminate()
+        else:
+            proc.kill()
+    except OSError:
+        return
+
+    if hasattr(proc, "poll") and proc.poll() is None:
+        def _force_kill_if_running() -> None:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+            except OSError:
+                pass
+
+        fallback = threading.Timer(1.0, _force_kill_if_running)
+        fallback.daemon = True
+        fallback.start()
+
+
 def run_nmap_scan(
     scope: ValidatedScope,
     profile: ScanProfileName | str = ScanProfileName.STANDARD_SERVICE,
     settings: Settings | None = None,
     progress_callback: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: ProcessStartCallback | None = None,
 ) -> NmapExecutionResult:
     """Execute an allowlisted defensive Nmap scan and stream progress updates."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise ScanCancelledError("Nmap scan was stopped by user.")
+
     cfg = settings or get_settings()
     executable = resolve_nmap_executable(cfg.nmap_path)
     cmd = build_nmap_command(executable, profile, scope)
@@ -83,15 +115,29 @@ def run_nmap_scan(
     except OSError as exc:
         raise ScannerError(f"Failed to invoke Nmap binary '{executable}': {exc}") from exc
 
+    if on_process_start is not None:
+        on_process_start(proc)
+
+    if cancel_event is not None and cancel_event.is_set():
+        terminate_nmap_process(proc)
+        proc.wait()
+        raise ScanCancelledError("Nmap scan was stopped by user.")
+
     timed_out = threading.Event()
+    timeout_seconds = (
+        cfg.scan_timeout_seconds
+        if cfg.scan_timeout_seconds is not None and cfg.scan_timeout_seconds > 0
+        else None
+    )
+    timer: threading.Timer | None = None
+    if timeout_seconds is not None:
+        def _on_timeout() -> None:
+            timed_out.set()
+            proc.kill()
 
-    def _on_timeout() -> None:
-        timed_out.set()
-        proc.kill()
-
-    timer = threading.Timer(cfg.scan_timeout_seconds, _on_timeout)
-    timer.daemon = True
-    timer.start()
+        timer = threading.Timer(timeout_seconds, _on_timeout)
+        timer.daemon = True
+        timer.start()
 
     stderr_chunks: list[bytes] = []
 
@@ -110,6 +156,10 @@ def run_nmap_scan(
     try:
         if proc.stdout is not None:
             for raw_line in proc.stdout:
+                if cancel_event is not None and cancel_event.is_set():
+                    terminate_nmap_process(proc)
+                    break
+
                 stdout_chunks.append(raw_line)
                 if progress_callback is None:
                     continue
@@ -139,12 +189,14 @@ def run_nmap_scan(
         return_code = proc.wait()
         stderr_thread.join(timeout=2.0)
     finally:
-        timer.cancel()
+        if timer is not None:
+            timer.cancel()
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise ScanCancelledError("Nmap scan was stopped by user.")
 
     if timed_out.is_set():
-        raise ScannerError(
-            f"Nmap scan timed out after {cfg.scan_timeout_seconds} seconds."
-        )
+        raise ScannerError(f"Nmap scan timed out after {timeout_seconds} seconds.")
 
     stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
     if return_code != 0:

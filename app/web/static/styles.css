@@ -577,6 +577,7 @@ table.data-table tr:hover td {
 .badge-HIGH { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
 .badge-MEDIUM { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }
 .badge-LOW { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+.badge-STOPPED { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
 .badge-KEV { background: rgba(255, 59, 31, 0.22); color: #ff7b66; border: 1px solid rgba(255, 59, 31, 0.45); }
 .badge-NEW { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
 .badge-PERSISTENT { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
